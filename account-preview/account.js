@@ -14,7 +14,12 @@
   const SUPABASE_URL = 'https://eueefsdmdxeluhnbnffq.supabase.co';
   const SUPABASE_ANON_KEY = 'sb_publishable_N6LQ3dtHkMAdp9JD0GfdEg_vW_uUUjc';
   // Guide HTML hosting URL template. Keep in sync with where the generator pushes.
-  const GUIDE_URL_TEMPLATE = 'https://productionblynk.github.io/magnella-guides-beta/{id}.html';
+  // 2026-12-02: prod guides publish to guides.magnella.com (same link as the
+  // guide-ready email). The old productionblynk address 404s for prod guides.
+  const GUIDE_URL_TEMPLATE = 'https://guides.magnella.com/{id}.html';
+  // Signed storage URLs serve the guide as text/plain (raw code), so the
+  // click-through uses the direct link until a proper delivery page exists.
+  const USE_SIGNED_URLS = false;
   // true = rows show "For {name}" + "View {name}'s guide" (gift-buying UX).
   // false = rows show product + date only, button "View your guide".
   // Scope decision 2026-10-19: v1 ships self-recipient only (false). When
@@ -156,8 +161,25 @@
   async function fetchPending() {
     if (DEMO) {
       if (!params.has('pending')) return [];
-      return [{ id: 'demo', product: 'Lift Light', paid_at: new Date(Date.now() - 3 * 60000).toISOString() }];
+      const stage = params.get('pending') || 'writing'; // ?pending=read-through / delayed to preview
+      return [{ id: 'demo', product: 'Lift Light', stage, paid_at: new Date(Date.now() - 3 * 60000).toISOString() }];
     }
+    // Preferred: order-status function returns each order's current step.
+    try {
+      const { data: { session } } = await sb.auth.getSession();
+      const res = await fetch(`${SUPABASE_URL}/functions/v1/order-status`, {
+        method: 'POST',
+        headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${session.access_token}` },
+      });
+      if (res.ok) {
+        const body = await res.json();
+        return (body.orders || []).map((o) => ({ id: o.intake_id, product: productLabel(o.product), paid_at: o.paid_at, stage: o.stage }));
+      }
+      console.warn('order-status failed:', res.status);
+    } catch (e) {
+      console.warn('order-status errored:', e);
+    }
+    // Fallback: direct query, no step info.
     const { data, error } = await sb
       .from('intakes')
       .select('id, product, paid_at, created_at, reports(id, validation_status)')
@@ -175,9 +197,18 @@
       const li = tpl.content.firstElementChild.cloneNode(true);
       li.querySelector('.mg-guide__product').textContent = p.product;
       const mins = (Date.now() - new Date(p.paid_at).getTime()) / 60000;
-      li.querySelector('.mg-guide__date').textContent = mins < SLOW_AFTER_MIN
-        ? "We'll email you the moment it's ready, usually within 10 to 15 minutes. This page updates on its own."
-        : "This one is taking a little longer than usual. We're on it and will email you as soon as it's ready. Questions? hello@magnella.com";
+      const slow = p.stage === 'delayed' || mins >= SLOW_AFTER_MIN;
+      const step = slow
+        ? { title: 'Taking a little longer', pill: 'In progress',
+            text: "This one is taking a little longer than usual. We're on it and will email you as soon as it's ready. Questions? hello@magnella.com" }
+        : p.stage === 'read-through'
+        ? { title: 'Final read-through', pill: 'Almost ready',
+            text: "Every guide is read through before it's sent. Almost there. We'll email you the moment it's ready." }
+        : { title: 'Being written', pill: 'Writing',
+            text: "Your guide is being written now. We'll email you the moment it's ready, usually within 10 to 15 minutes." };
+      li.querySelector('.mg-guide__title').textContent = step.title;
+      li.querySelector('.mg-pill__label').textContent = step.pill;
+      li.querySelector('.mg-guide__date').textContent = step.text;
       return li;
     });
   }
@@ -237,7 +268,7 @@
       // Pages URL from a prior session can't be shared permanently if we
       // route through private storage with short-lived access.
       a.addEventListener('click', async (e) => {
-        if (DEMO || !sb) return; // demo / unauth: let the direct href take over
+        if (DEMO || !sb || !USE_SIGNED_URLS) return; // let the direct href take over
         e.preventDefault();
         const original = label.textContent;
         label.textContent = 'Opening…';
