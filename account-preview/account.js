@@ -313,6 +313,8 @@
   // Tell them the order landed before asking for an email. Added 2026-12-02.
   function applyJustOrderedCopy() {
     if (!params.has('session_id') && params.get('demo') !== 'ordered') return;
+    // Already signed in? They skip the sign-in card, so show it on the account view too.
+    $('#ordered-notice').hidden = false;
     $('#signin-eyebrow').textContent = 'Order received';
     $('#signin-title').textContent = 'Thank you. Your guide is being written.';
     $('#signin-lede').textContent =
