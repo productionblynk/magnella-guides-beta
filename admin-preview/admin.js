@@ -1,0 +1,916 @@
+/* Magnella Owner Dashboard: reference implementation.
+   Plain JS, no build step. Same conventions as account/account.js.
+   Open index.html?demo to click through every state without Supabase (see README › Demo mode). */
+(function () {
+  'use strict';
+
+  // ── Config ────────────────────────────────────────────────────────────
+  const CONFIG = {
+    SUPABASE_URL: 'https://qfgvzullaukybsdsmguf.supabase.co',
+    SUPABASE_ANON_KEY: 'sb_publishable_-SYiHM0OBWVUcbSwVo4yhg_116Ixk9z', // publishable key (safe in the browser)
+    FUNCTION: 'admin-dashboard',
+    REFRESH_MS: 30000,                                // same cadence as the account page
+    SLOW_AFTER_MIN: 45,                               // "Taking longer than usual" threshold
+    SUPPORT_EMAIL: 'hello@magnella.com',
+    WAITLIST_PAGE: 50,
+  };
+  const PRODUCTS = { 'lift-light': 'Lift Light', 'launch-light': 'Launch Light' };
+  const STEPS = ['Starting', 'Being written', 'Final read-through', 'Delivered'];
+  const MILESTONES = [10, 25, 50, 100, 250, 500, 1000, 2500, 5000];
+
+  // ── Icons (inline stroke SVG, decorative) ────────────────────────────
+  const P = {
+    circle: '<circle cx="12" cy="12" r="8"/>',
+    arc: '<path d="M12 4a8 8 0 1 1-8 8"/>',
+    check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+    alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 6.5 8.5 6 8.5-6"/>',
+    chat: '<path d="M4 5h16v11H8l-4 4z"/>',
+    retry: '<path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/>',
+    x: '<path d="M7 7l10 10M17 7 7 17"/>',
+    chevR: '<path d="m9 6 6 6-6 6"/>',
+    chevL: '<path d="m15 6-6 6 6 6"/>',
+    search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/>',
+    download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+    heart: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>',
+    dot: '<circle cx="12" cy="12" r="3"/>',
+  };
+  const ico = (name) => `<svg class="mg-ico" viewBox="0 0 24 24" aria-hidden="true">${P[name]}</svg>`;
+
+  // ── Status language (README › Status language: use exactly these) ─────
+  const S = {
+    pending:     { key: 'pending',     label: 'Payment pending',                         tone: 'neutral',   icon: 'circle', group: 'pending' },
+    starting:    { key: 'starting',    label: 'Starting',                                tone: 'neutral',   icon: 'circle', group: 'progress', step: 0 },
+    writing:     { key: 'writing',     label: 'Being written',                           tone: 'progress',  icon: 'arc',    group: 'progress', step: 1 },
+    retrying:    { key: 'retrying',    label: 'Being written · restarted automatically', tone: 'progress',  icon: 'arc',    group: 'progress', step: 1 },
+    editing:     { key: 'editing',     label: 'Final read-through',                      tone: 'progress',  icon: 'arc',    group: 'progress', step: 2 },
+    slow:        { key: 'slow',        label: 'Taking longer than usual',                tone: 'attention', icon: 'clock',  group: 'progress', step: 1, attention: true },
+    delivered:   { key: 'delivered',   label: 'Delivered',                               tone: 'success',   icon: 'check',  group: 'delivered' },
+    emailFailed: { key: 'emailFailed', label: 'Delivered · email didn’t send',           tone: 'attention', icon: 'alert',  group: 'delivered', attention: true },
+    failed:      { key: 'failed',      label: 'Couldn’t finish: we’re on it',            tone: 'attention', icon: 'alert',  group: 'failed', attention: true },
+  };
+
+  // ── State ─────────────────────────────────────────────────────────────
+  const state = {
+    screen: 'loading',          // loading | signin | sent | notAllowed | error | app
+    me: null,                   // { email, first_name, technical }
+    orders: [], waitlist: [],
+    loadedAt: null, refreshFailedAt: null,
+    period: 'today',
+    filters: { q: '', status: 'all', product: 'all', range: 'today' },
+    waitlistQ: '', waitlistShown: CONFIG.WAITLIST_PAGE,
+    signin: { email: '', error: '', expired: false, cooldown: 0, feedback: '' },
+    demo: null,
+  };
+  let sb = null;
+  let refreshTimer = null;
+  let lastRoute = null;
+
+  const $main = document.getElementById('main');
+  const $live = document.querySelector('[data-live]');
+
+  // ── Utilities ─────────────────────────────────────────────────────────
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const toDate = (v) => (v ? new Date(v) : null);
+  const mins = (from, to) => Math.max(0, Math.round((toDate(to) - toDate(from)) / 60000));
+  const first = (name) => String(name || 'Someone').trim().split(/\s+/)[0];
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const product = (p) => PRODUCTS[p] || 'Guide';
+  const startOfDay = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
+  const isToday = (v, now) => v && toDate(v) >= startOfDay(now);
+  const fmtTime = (v) => toDate(v).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(/\s/g, '').toLowerCase();
+  const fmtDay = (v) => toDate(v).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const fmtLongDay = (v) => toDate(v).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+  const fmtWhen = (v, now) => (isToday(v, now) ? fmtTime(v) : `${fmtDay(v)}, ${fmtTime(v)}`);
+  const fmtDob = (v) => (v ? new Date(v + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '—');
+  const fmtMoney = (cents) => (cents / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: cents % 100 ? 2 : 0 });
+  const emailOf = (o, type) => (o.emails || []).filter((e) => e.type === type).sort((a, b) => toDate(b.sent_at) - toDate(a.sent_at))[0] || null;
+  const announce = (msg) => { $live.textContent = ''; setTimeout(() => { $live.textContent = msg; }, 50); };
+
+  // ── Derivations ───────────────────────────────────────────────────────
+  function statusOf(o, now) {
+    if (o.payment_status === 'pending') return S.pending;
+    const j = o.job || {};
+    if (j.status === 'failed') return S.failed;
+    if (j.status === 'delivered') {
+      const ready = emailOf(o, 'guide_ready');
+      return ready && ready.status === 'failed' ? S.emailFailed : S.delivered;
+    }
+    if (mins(j.started_at || o.paid_at, now) > CONFIG.SLOW_AFTER_MIN) return S.slow;
+    if (!j.status || j.status === 'queued') return S.starting;
+    if (j.status === 'editing') return S.editing;
+    return j.retry_count > 0 ? S.retrying : S.writing;
+  }
+
+  // Each item names a person and says what's wrong in plain words.
+  function attentionItems(now) {
+    const items = [];
+    state.orders.forEach((o) => {
+      const s = statusOf(o, now);
+      const name = first(o.name);
+      if (s === S.slow) items.push({ o, icon: 'clock', at: o.paid_at, title: `${name}’s guide is taking longer than usual`, meta: `${product(o.product)} · ${mins(o.job.started_at || o.paid_at, now)} min so far` });
+      if (s === S.failed) items.push({ o, icon: 'alert', at: o.job.finished_at || o.paid_at, title: `Guide couldn’t be finished for ${name}. We’ve been alerted.`, meta: `${product(o.product)} · since ${fmtWhen(o.job.finished_at || o.paid_at, now)}` });
+      if (s === S.emailFailed) { const e = emailOf(o, 'guide_ready'); items.push({ o, icon: 'mail', at: e.sent_at, title: `Email to ${name} didn’t send`, meta: `The guide is ready · ${product(o.product)} · ${fmtWhen(e.sent_at, now)}` }); }
+      // Post-launch (email sequence): check-in answer "doesn't quite feel like me".
+      if (o.checkin && o.checkin.answer === 'not_me' && !o.checkin.resolved) items.push({ o, icon: 'chat', at: o.checkin.at, title: `${name} said the guide doesn’t quite feel like them`, meta: `Day 5 check-in · ${product(o.product)} · ${fmtWhen(o.checkin.at, now)}` });
+    });
+    return items.sort((a, b) => toDate(b.at) - toDate(a.at));
+  }
+
+  const needsAttention = (o, s) => !!s.attention || !!(o.checkin && o.checkin.answer === 'not_me' && !o.checkin.resolved);
+
+  function inProgress(now) {
+    return state.orders.filter((o) => statusOf(o, now).group === 'progress')
+      .sort((a, b) => toDate(b.paid_at) - toDate(a.paid_at));
+  }
+
+  function periodStart(period, now) {
+    if (period === 'today') return startOfDay(now);
+    if (period === 'week') return new Date(startOfDay(now) - 6 * 864e5);
+    return new Date(0);
+  }
+
+  function stats(now) {
+    const from = periodStart(state.period, now);
+    const paid = state.orders.filter((o) => o.payment_status !== 'pending' && toDate(o.paid_at) >= from);
+    const amounts = paid.map((o) => o.amount_cents).filter((c) => typeof c === 'number');
+    const delivered = state.orders.filter((o) => o.guide && o.guide.delivered_at && toDate(o.guide.delivered_at) >= from);
+    const avg = delivered.length ? Math.round(delivered.reduce((t, o) => t + mins(o.paid_at, o.guide.delivered_at), 0) / delivered.length) : null;
+    const byProduct = (p) => paid.filter((o) => o.product === p).length;
+    return {
+      orders: paid.length,
+      split: `${byProduct('lift-light')} Lift · ${byProduct('launch-light')} Launch`,
+      revenue: amounts.length ? fmtMoney(amounts.reduce((a, b) => a + b, 0)) : null,
+      revenuePartial: amounts.length > 0 && amounts.length < paid.length,
+      delivered: delivered.length,
+      avg,
+    };
+  }
+
+  function activity(now) {
+    const ev = [];
+    state.orders.forEach((o) => {
+      const n = first(o.name);
+      if (o.payment_status !== 'pending') ev.push({ at: o.paid_at, text: `${n} bought ${product(o.product)}` });
+      if (o.guide && o.guide.delivered_at) ev.push({ at: o.guide.delivered_at, text: `${n}’s guide was delivered` });
+      if (o.job && o.job.status === 'failed' && o.job.finished_at) ev.push({ at: o.job.finished_at, text: `${n}’s guide couldn’t be finished` });
+      const r = o.reactions || {};
+      if (r.hearts && r.hearts.length) ev.push({ at: r.hearts.map((h) => h.at).sort().pop(), text: `${n} hearted ${plural(r.hearts.length, 'slide', 'slides')}` });
+      if (r.answers && r.answers.length) ev.push({ at: r.answers.map((a) => a.at).sort().pop(), text: `${n} answered the reflection questions` });
+    });
+    return ev.filter((e) => e.at && toDate(e.at) <= now).sort((a, b) => toDate(b.at) - toDate(a.at)).slice(0, 8);
+  }
+
+  function milestone(now) {
+    const paid = state.orders.filter((o) => o.payment_status !== 'pending').sort((a, b) => toDate(a.paid_at) - toDate(b.paid_at));
+    if (paid.length && isToday(paid[0].paid_at, now)) return { big: 'Your very first order came in today.', small: `${first(paid[0].name)} bought ${product(paid[0].product)} at ${fmtTime(paid[0].paid_at)}.` };
+    const del = state.orders.filter((o) => o.guide && o.guide.delivered_at).sort((a, b) => toDate(a.guide.delivered_at) - toDate(b.guide.delivered_at));
+    for (let i = MILESTONES.length - 1; i >= 0; i--) {
+      const o = del[MILESTONES[i] - 1];
+      if (o && isToday(o.guide.delivered_at, now)) {
+        const h = toDate(o.guide.delivered_at).getHours();
+        return { big: `Your ${ordinal(MILESTONES[i])} guide went out ${h < 12 ? 'this morning' : 'today'}.`, small: `It was ${first(o.name)}’s ${product(o.product)}, delivered in ${mins(o.paid_at, o.guide.delivered_at)} minutes.` };
+      }
+    }
+    return null;
+  }
+  const ordinal = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
+
+  function greeting(now) {
+    const h = now.getHours();
+    const part = h < 12 ? 'morning' : h < 17 ? 'afternoon' : 'evening';
+    const name = (state.me && state.me.first_name) || '';
+    return `Good ${part}${name ? ', ' + name : ''}.`;
+  }
+
+  // ── Pieces ────────────────────────────────────────────────────────────
+  const pill = (s, lg) => `<span class="mg-pill mg-pill--${s.tone}${lg ? ' mg-pill--lg' : ''}">${ico(s.icon)}${esc(s.label)}</span>`;
+  const mark = '<span class="mg-mark" aria-hidden="true"><span></span></span>';
+  const orderHref = (o) => `#/orders/${encodeURIComponent(o.order_number)}`;
+
+  function mailCell(o) {
+    const e = emailOf(o, 'guide_ready');
+    if (!e) return '<span class="mg-mail mg-mail--none">Not yet</span>';
+    return e.status === 'failed'
+      ? `<span class="mg-mail mg-mail--failed">${ico('x')}Didn’t send</span>`
+      : `<span class="mg-mail mg-mail--sent">${ico('check')}Sent</span>`;
+  }
+  function tookText(o, now, short) {
+    const s = statusOf(o, now);
+    if (o.guide && o.guide.delivered_at) return short ? `Took ${mins(o.paid_at, o.guide.delivered_at)} min` : `${mins(o.paid_at, o.guide.delivered_at)} min`;
+    if (s.group === 'progress') return s === S.starting && mins(o.paid_at, now) < 2 ? 'Just bought' : `${mins((o.job && o.job.started_at) || o.paid_at, now)} min so far`;
+    return '—';
+  }
+
+  // ── Views: app ────────────────────────────────────────────────────────
+  function viewOverview(now) {
+    const attn = attentionItems(now);
+    const prog = inProgress(now);
+    const st = stats(now);
+    const ms = milestone(now);
+    const today = state.orders.filter((o) => isToday(o.paid_at, now));
+    const deliveredToday = state.orders.filter((o) => o.guide && isToday(o.guide.delivered_at, now)).length;
+    const lede = attn.length
+      ? `${plural(attn.length, 'person', 'people')} could use your eye. Everything else is running smoothly.`
+      : deliveredToday
+        ? `Everything’s running smoothly. ${plural(deliveredToday, 'guide', 'guides')} went out today.`
+        : 'A quiet start. Everything is ready for the first order of the day.';
+    const periods = [['today', 'Today'], ['week', 'Last 7 days'], ['all', 'All time']];
+
+    const attnBlock = attn.length
+      ? `<ul class="mg-list">${attn.map((a) => `
+          <li><a class="mg-attn" href="${orderHref(a.o)}">
+            <span class="mg-attn__icon">${ico(a.icon)}</span>
+            <span class="mg-attn__text"><span class="mg-attn__title">${esc(a.title)}</span><span class="mg-attn__meta">${esc(a.meta)}</span></span>
+            <span class="mg-attn__go"><span class="mg-attn__go-text">Open order </span>›</span>
+          </a></li>`).join('')}</ul>`
+      : `<div class="mg-empty">${mark}<p class="mg-empty__title">Nothing needs you right now.</p><p class="mg-lede">${today.length ? 'Every guide today arrived on time, and every email went out.' : 'No orders yet today. The moment someone buys a Light, you’ll see it here.'}</p></div>`;
+
+    const progBlock = prog.length
+      ? `<ul class="mg-list">${prog.map((o) => {
+          const s = statusOf(o, now);
+          const steps = STEPS.map((label, i) => `<li class="${i <= s.step ? 'is-done' : ''}${i === s.step ? ' is-now' : ''}">${esc(label)}</li>`).join('');
+          const note = s === S.retrying ? 'restarted automatically' : s === S.slow ? 'taking longer than usual' : 'on track';
+          return `<li><a class="mg-prog" href="${orderHref(o)}">
+            <span class="mg-prog__who"><span class="mg-prog__name">${esc(o.name)}</span><span class="mg-prog__meta">${product(o.product)} · bought ${fmtTime(o.paid_at)}</span></span>
+            <ol class="mg-steps" aria-label="Progress: ${esc(s.label)}">${steps}</ol>
+            <span class="mg-prog__time"><span class="mg-prog__mins">${mins((o.job && o.job.started_at) || o.paid_at, now)} min</span><span class="mg-prog__note">${note}</span></span>
+          </a></li>`;
+        }).join('')}</ul>`
+      : '<p class="mg-small">No guides being written right now.</p>';
+
+    const feed = activity(now);
+    const refreshNote = state.refreshFailedAt
+      ? `<p class="mg-notice" role="status">We couldn’t refresh just now. Showing what we had at ${fmtTime(state.loadedAt)}.</p>` : '';
+
+    return `<div class="mg-wrap">
+      ${refreshNote}
+      <section class="mg-row">
+        <div class="mg-head">
+          <div class="mg-eyebrow">${esc(fmtLongDay(now))}</div>
+          <h1 class="mg-greet" tabindex="-1">${esc(greeting(now))}</h1>
+          <p class="mg-lede">${esc(lede)}</p>
+        </div>
+        <div class="mg-seg" role="group" aria-label="Time period">
+          ${periods.map(([id, label]) => `<button type="button" data-action="period" data-value="${id}" aria-pressed="${state.period === id}">${label}</button>`).join('')}
+        </div>
+      </section>
+
+      <section class="mg-stats" aria-label="Headline numbers">
+        <div class="mg-stat"><span class="mg-stat__label">Orders</span><span class="mg-stat__num">${st.orders}</span><span class="mg-stat__note mg-only-desktop">${esc(st.split)}</span></div>
+        <div class="mg-stat"><span class="mg-stat__label">Revenue</span><span class="mg-stat__num">${st.revenue ? esc(st.revenue) : '—'}</span><span class="mg-stat__note">${st.revenue ? (st.revenuePartial ? 'Some orders don’t have an amount yet' : '&nbsp;') : 'Appears once we save amounts'}</span></div>
+        <div class="mg-stat"><span class="mg-stat__label">Guides delivered</span><span class="mg-stat__num">${st.delivered}</span><span class="mg-stat__note mg-only-desktop">${st.avg != null ? `Usually ${st.avg} min` : '&nbsp;'}</span></div>
+        <div class="mg-stat mg-stat--gold"><span class="mg-stat__label">Being written now</span><span class="mg-stat__num">${prog.length}</span><span class="mg-stat__note mg-only-desktop">${prog.some((o) => statusOf(o, now) === S.slow) ? 'One is slow' : prog.length ? 'On track' : '&nbsp;'}</span></div>
+        <a class="mg-stat mg-stat--attn" href="#attention"><span class="mg-stat__label">${ico('alert')}Needs attention</span><span class="mg-stat__num">${attn.length}</span><span class="mg-stat__note mg-only-desktop">${attn.length ? 'See below' : 'All clear'}</span></a>
+      </section>
+
+      <div class="mg-cols">
+        <div class="mg-col-main">
+          <section class="mg-section" id="attention" aria-labelledby="h-attn"><h2 class="mg-h2" id="h-attn">Needs your attention</h2>${attnBlock}</section>
+          <section class="mg-section" aria-labelledby="h-prog">
+            <div class="mg-section__head"><h2 class="mg-h2" id="h-prog">Being written now</h2><span class="mg-small">Updates every 30 seconds</span></div>
+            ${progBlock}
+          </section>
+        </div>
+        <aside class="mg-col-side">
+          <section class="mg-card" aria-labelledby="h-feed">
+            <h2 class="mg-h3" id="h-feed" style="margin-bottom:8px">Recent activity</h2>
+            ${feed.length ? `<ul class="mg-feed">${feed.map((e) => `<li><span>${esc(e.text)}</span><time datetime="${esc(e.at)}">${fmtWhen(e.at, now)}</time></li>`).join('')}</ul>` : '<p class="mg-small">Nothing yet today.</p>'}
+          </section>
+          ${ms ? `<section class="mg-milestone"><div class="mg-eyebrow">A small milestone</div><p class="mg-milestone__big">${esc(ms.big)}</p><p class="mg-small" style="color:var(--ink)">${esc(ms.small)}</p></section>` : ''}
+          <section class="mg-card mg-card--dashed">
+            <div class="mg-section__head"><h2 class="mg-h3" style="font-size:22px">Your morning note</h2><span class="mg-soon">Soon</span></div>
+            <p class="mg-small" style="margin-top:8px">A short email at 7am: “Yesterday: 16 orders, 16 delivered, nothing needed you.”</p>
+          </section>
+        </aside>
+      </div>
+    </div>`;
+  }
+
+  function filteredOrders(now) {
+    const f = state.filters;
+    const from = periodStart(f.range, now);
+    const q = f.q.trim().toLowerCase();
+    return state.orders.filter((o) => {
+      const s = statusOf(o, now);
+      if (toDate(o.paid_at) < from) return false;
+      if (f.product !== 'all' && o.product !== f.product) return false;
+      if (f.status === 'progress' && s.group !== 'progress') return false;
+      if (f.status === 'delivered' && s.group !== 'delivered') return false;
+      if (f.status === 'attention' && !needsAttention(o, s)) return false;
+      if (q && !(`${o.name} ${o.email} ${o.order_number}`.toLowerCase().includes(q))) return false;
+      return true;
+    }).sort((a, b) => toDate(b.paid_at) - toDate(a.paid_at));
+  }
+
+  function viewOrders(now) {
+    const f = state.filters;
+    const from = periodStart(f.range, now);
+    const inRange = state.orders.filter((o) => toDate(o.paid_at) >= from && (f.product === 'all' || o.product === f.product));
+    const count = (fn) => inRange.filter((o) => fn(statusOf(o, now), o)).length;
+    const chips = [
+      ['all', `All · ${inRange.length}`, ''],
+      ['attention', `Needs attention · ${count((s, o) => needsAttention(o, s))}`, ' mg-chip--attn'],
+      ['progress', `In progress · ${count((s) => s.group === 'progress')}`, ''],
+      ['delivered', `Delivered · ${count((s) => s.group === 'delivered')}`, ''],
+    ];
+    return `<div class="mg-wrap">
+      <div class="mg-row">
+        <div class="mg-head"><h1 class="mg-h1" tabindex="-1">Orders</h1><p class="mg-small">${plural(state.orders.length, 'order', 'orders')} in all · newest first</p></div>
+        <span class="mg-small mg-only-desktop" style="display:inline-flex;gap:8px;align-items:center">Group by customer <span class="mg-soon">Soon</span></span>
+      </div>
+      <div class="mg-filters">
+        <label class="mg-search"><span class="sr-only">Search by name or email</span>${ico('search')}
+          <input class="mg-input" id="orders-q" type="search" data-filter="q" placeholder="Search by name or email" value="${esc(f.q)}" autocomplete="off"></label>
+        <select class="mg-select" id="orders-product" data-filter="product" aria-label="Product">
+          <option value="all"${f.product === 'all' ? ' selected' : ''}>All products</option>
+          <option value="lift-light"${f.product === 'lift-light' ? ' selected' : ''}>Lift Light</option>
+          <option value="launch-light"${f.product === 'launch-light' ? ' selected' : ''}>Launch Light</option>
+        </select>
+        <select class="mg-select" id="orders-range" data-filter="range" aria-label="Date range">
+          <option value="today"${f.range === 'today' ? ' selected' : ''}>Today</option>
+          <option value="week"${f.range === 'week' ? ' selected' : ''}>Last 7 days</option>
+          <option value="all"${f.range === 'all' ? ' selected' : ''}>All time</option>
+        </select>
+      </div>
+      <div class="mg-chips" role="group" aria-label="Filter by status">
+        ${chips.map(([id, label, cls]) => `<button type="button" class="mg-chip${cls}" data-action="status" data-value="${id}" aria-pressed="${f.status === id}">${esc(label)}</button>`).join('')}
+      </div>
+      <div id="orders-results">${ordersResults(now)}</div>
+    </div>`;
+  }
+
+  function ordersResults(now) {
+    const rows = filteredOrders(now);
+    if (!rows.length) {
+      const none = !state.orders.length;
+      return `<div class="mg-empty">${mark}<p class="mg-empty__title">${none ? 'No orders yet.' : 'No orders match.'}</p><p class="mg-lede">${none ? 'The moment someone buys a Light, it will show up here.' : 'Try a different name, status or date range.'}</p></div>`;
+    }
+    const table = `<div class="mg-table-wrap mg-only-desktop"><table class="mg-table">
+      <thead><tr><th scope="col">Customer</th><th scope="col">Product</th><th scope="col">Bought</th><th scope="col">Status</th><th scope="col">Time to deliver</th><th scope="col">Guide email</th></tr></thead>
+      <tbody>${rows.map((o) => `<tr>
+        <td><a class="mg-name" href="${orderHref(o)}">${esc(o.name)}</a><span class="mg-sub">${esc(o.email)}</span></td>
+        <td>${product(o.product)}</td>
+        <td class="mg-nowrap">${fmtWhen(o.paid_at, now)}</td>
+        <td>${pill(statusOf(o, now))}</td>
+        <td class="mg-nowrap">${tookText(o, now)}</td>
+        <td>${mailCell(o)}</td>
+      </tr>`).join('')}</tbody></table></div>`;
+    const cards = `<ul class="mg-list mg-only-phone">${rows.map((o) => `<li><a class="mg-ocard" href="${orderHref(o)}">
+        <span class="mg-ocard__top"><span class="mg-ocard__name">${esc(o.name)}</span><span class="mg-ocard__line">${fmtWhen(o.paid_at, now)}</span></span>
+        <span class="mg-ocard__line">${esc(o.email)} · ${product(o.product).split(' ')[0]}</span>
+        <span>${pill(statusOf(o, now))}</span>
+        <span style="font-size:13px">${tookText(o, now, true)}${o.guide ? ' · ' + mailCell(o) : ''}</span>
+      </a></li>`).join('')}</ul>`;
+    return table + cards + `<p class="mg-small" style="margin-top:14px">Showing ${plural(rows.length, 'order', 'orders')}.</p>`;
+  }
+
+  function timeline(o, now) {
+    const items = [];
+    const add = (at, title, note, kind) => items.push({ at, title, note: note || '', kind: kind || 'ok' });
+    const j = o.job || {};
+    if (o.payment_status === 'pending') add(o.paid_at, 'Payment pending', 'Checkout hasn’t settled yet. Usually clears on its own.', 'wait');
+    else add(o.paid_at, `Paid for ${product(o.product)}`, `Order ${o.order_number}`);
+    const conf = emailOf(o, 'order_confirmation');
+    if (conf) add(conf.sent_at, conf.status === 'failed' ? 'Order confirmation email didn’t send' : 'Order confirmation email sent', conf.status === 'failed' ? '' : `Delivered to ${o.email}`, conf.status === 'failed' ? 'bad' : 'ok');
+    if (j.writing_started_at || j.started_at) add(j.writing_started_at || j.started_at, 'Being written', '');
+    const retryAts = j.retry_at || [];
+    for (let i = 0; i < (j.retry_count || 0); i++) add(retryAts[i] || null, 'We restarted it automatically', i === 0 ? 'This happens with about 1 in 4 guides. Nothing for you to do.' : '', 'retry');
+    if (j.editing_started_at) add(j.editing_started_at, 'Final read-through', '');
+    const s = statusOf(o, now);
+    if (s.group === 'progress') add(null, s === S.slow ? `Still working · ${mins(j.started_at || o.paid_at, now)} min so far` : `${s.label} now`, s === S.slow ? 'Longer than usual. If it doesn’t finish, we’re alerted automatically.' : 'Usually ready in 10 to 15 minutes.', s === S.slow ? 'bad' : 'wait');
+    if (j.status === 'failed') add(j.finished_at, 'Couldn’t finish', 'We’ve been alerted and are on it.', 'bad');
+    if (o.guide && o.guide.delivered_at) add(o.guide.delivered_at, 'Guide ready', `${mins(o.paid_at, o.guide.delivered_at)} minutes from purchase`);
+    const ready = emailOf(o, 'guide_ready');
+    if (ready) add(ready.sent_at, ready.status === 'failed' ? '“Your guide is ready” email didn’t send' : '“Your guide is ready” email sent', ready.status === 'failed' ? 'The guide itself is fine. Resending is coming soon; for now, email the link yourself.' : `Delivered to ${o.email}`, ready.status === 'failed' ? 'bad' : 'ok');
+    const r = o.reactions || {};
+    const reactAt = [].concat((r.hearts || []).map((h) => h.at), (r.answers || []).map((a) => a.at)).filter(Boolean).sort()[0];
+    if (reactAt) add(reactAt, `${first(o.name)} left reactions in the guide`, [r.hearts && r.hearts.length ? plural(r.hearts.length, 'heart', 'hearts') : '', r.answers && r.answers.length ? plural(r.answers.length, 'reflection answer', 'reflection answers') : ''].filter(Boolean).join(', '));
+    const icon = { ok: 'check', retry: 'retry', bad: 'alert', wait: 'dot' };
+    return `<ol class="mg-timeline">${items.map((t) => `<li>
+      <time${t.at ? ` datetime="${esc(t.at)}"` : ''}>${t.at ? fmtWhen(t.at, now) : ''}</time>
+      <span class="mg-timeline__rail" aria-hidden="true"><span class="mg-dot mg-dot--${t.kind}">${ico(icon[t.kind])}</span></span>
+      <span><span class="mg-timeline__title">${esc(t.title)}</span>${t.note ? `<br><span class="mg-timeline__note">${esc(t.note)}</span>` : ''}</span>
+    </li>`).join('')}</ol>`;
+  }
+
+  function viewOrder(o, now) {
+    if (!o) {
+      return `<div class="mg-wrap mg-wrap--narrow"><a class="mg-back" href="#/orders">${ico('chevL')}All orders</a>
+        <div class="mg-empty">${mark}<h1 class="mg-empty__title" tabindex="-1">We couldn’t find that order.</h1><p class="mg-lede">It may have a different order number. Try searching for the customer’s name.</p></div></div>`;
+    }
+    const s = statusOf(o, now);
+    const n = first(o.name);
+    const r = o.reactions || {};
+    const titles = {};
+    ((o.guide && o.guide.slides) || []).forEach((sl) => { titles[sl.n] = sl.title; });
+    const slideCount = (o.guide && o.guide.slides && o.guide.slides.length) || null;
+    const ci = o.checkin || null;
+    const optLabels = [['love', 'Love it'], ['taking_in', 'Still taking it in'], ['not_me', 'Doesn’t quite feel like me']];
+    const tech = state.me && state.me.technical;
+    const j = o.job || {};
+    const metaBits = [esc(o.email), `Bought ${esc(fmtLongDay(o.paid_at))} at ${fmtTime(o.paid_at)}`];
+    if (o.guide && o.guide.delivered_at) metaBits.push(`Guide ready in ${mins(o.paid_at, o.guide.delivered_at)} minutes`);
+    if (typeof o.amount_cents === 'number') metaBits.push(`Paid ${fmtMoney(o.amount_cents)}`);
+
+    const reactions = (r.answers && r.answers.length) || (r.hearts && r.hearts.length)
+      ? `${r.answers && r.answers.length ? `<div style="display:grid;gap:14px"><div class="mg-label">Reflection answers</div>${r.answers.slice().sort((a, b) => a.q - b.q).map((a) => `
+          <div class="mg-quote"><span class="mg-quote__q">${esc(a.question || 'Reflection ' + a.q)}</span><p class="mg-quote__a">“${esc(a.text)}”</p></div>`).join('')}</div>` : ''}
+         ${r.hearts && r.hearts.length ? `<div style="display:grid;gap:10px"><div class="mg-label">Slides ${esc(n)} hearted · ${r.hearts.length}${slideCount ? ' of ' + slideCount : ''}</div>
+          <ul class="mg-hearts">${r.hearts.slice().sort((a, b) => a.slide - b.slide).map((h) => `<li><svg viewBox="0 0 24 24" aria-hidden="true">${P.heart}</svg><span><strong>Slide ${h.slide}</strong>${titles[h.slide] ? ' · ' + esc(titles[h.slide]) : ''}</span></li>`).join('')}</ul></div>` : ''}`
+      : `<p class="mg-small">${o.guide ? `${esc(n)} hasn’t left any reactions yet.` : 'Reactions appear here once the guide is delivered and read.'}</p>`;
+
+    return `<div class="mg-wrap">
+      <a class="mg-back" href="#/orders">${ico('chevL')}All orders</a>
+      <section style="display:grid;gap:14px">
+        <div class="mg-eyebrow">${product(o.product)} · Order ${esc(o.order_number)}</div>
+        <div class="mg-titlerow"><h1 class="mg-h1" tabindex="-1">${esc(o.name)}</h1>${pill(s, true)}</div>
+        <p class="mg-lede">${metaBits.join(' · ')}</p>
+        <div class="mg-actions">
+          ${o.guide && o.guide.url ? `<a class="mg-btn mg-btn--primary mg-btn--lg" href="${esc(o.guide.url)}" target="_blank" rel="noopener">View ${esc(n)}’s guide ↗<span class="sr-only"> (opens in a new tab)</span></a>` : ''}
+          <a class="mg-btn mg-btn--secondary mg-btn--lg" href="mailto:${esc(o.email)}?subject=${encodeURIComponent('Your Magnella ' + product(o.product))}">${ico('mail')}Email ${esc(n)}</a>
+        </div>
+        <div class="mg-soonbar" role="group" aria-label="Actions coming soon">
+          <span class="mg-soon">Coming soon</span>
+          <button type="button" class="mg-btn mg-btn--soon" disabled>Resend guide email</button>
+          <button type="button" class="mg-btn mg-btn--soon" disabled>Write the guide again</button>
+          <button type="button" class="mg-btn mg-btn--soon" disabled>Mark as handled</button>
+          <button type="button" class="mg-btn mg-btn--soon" disabled>Open payment in Stripe</button>
+        </div>
+      </section>
+
+      <div class="mg-cols">
+        <div class="mg-col-main" style="gap:22px">
+          <section class="mg-card mg-card--raised" style="display:grid;gap:16px" aria-labelledby="h-tl"><h2 class="mg-h2" id="h-tl">What happened</h2>${timeline(o, now)}</section>
+          <section class="mg-card mg-card--raised" style="display:grid;gap:20px" aria-labelledby="h-told">
+            <h2 class="mg-h2" id="h-told">What ${esc(n)} told us</h2>
+            ${reactions}
+            <div class="mg-placeholder">
+              <div class="mg-section__head"><span class="mg-label">Day 5 check-in</span><span class="mg-small">${ci ? fmtWhen(ci.at, now) : 'Arrives with the email sequence'}</span></div>
+              <div class="mg-opts">${optLabels.map(([k, l]) => `<span class="${ci && ci.answer === k ? 'is-picked' : ''}">${ci && ci.answer === k ? '✓ ' : ''}${l}</span>`).join('')}</div>
+              <p class="mg-small">${ci && ci.answer === 'not_me' ? `${esc(n)} picked this one, so the order is in Needs attention. Refresh and refund requests will show here too.` : 'If they pick the last one, they’ll appear in Needs attention so you can reach out. Testimonials and refresh or refund requests will show here too.'}</p>
+            </div>
+          </section>
+          <section class="mg-card mg-card--raised" style="display:grid;gap:12px" aria-labelledby="h-em">
+            <h2 class="mg-h2" id="h-em">Emails to ${esc(n)}</h2>
+            <ul class="mg-emails">${(o.emails || []).slice().sort((a, b) => toDate(a.sent_at) - toDate(b.sent_at)).map((e) => `<li>
+              <span><span class="mg-emails__name">${e.type === 'order_confirmation' ? 'Order confirmation' : e.type === 'guide_ready' ? 'Your guide is ready' : esc(e.label || e.type)}</span><span class="mg-sub">${fmtWhen(e.sent_at, now)}</span></span>
+              ${e.status === 'failed' ? `<span class="mg-mail mg-mail--failed">${ico('x')}Didn’t send</span>` : `<span class="mg-mail mg-mail--sent">${ico('check')}Sent</span>`}
+            </li>`).join('') || '<li><span class="mg-small">No emails yet.</span></li>'}
+            ${o.guide ? `<li><span><span class="mg-emails__name">Day 5 check-in · Day 14 reflection</span><span class="mg-sub">The follow-up emails</span></span><span class="mg-small">Coming soon</span></li>` : ''}</ul>
+            <p class="mg-small">We don’t track whether emails are opened. That’s part of the privacy promise in every guide email.</p>
+          </section>
+        </div>
+
+        <aside class="mg-col-side" style="gap:22px">
+          ${o.guide ? `<section class="mg-card mg-preview" aria-label="Guide cover">
+            <div class="mg-phone">
+              <div><div class="mg-phone__product">${product(o.product)}</div><p class="mg-phone__title">For ${esc(n)}</p></div>
+              ${o.guide.cover_zinger ? `<p class="mg-phone__zinger">“${esc(o.guide.cover_zinger)}”</p>` : '<span></span>'}
+              <span class="mg-phone__foot">Magnella${slideCount ? ` · ${slideCount} slides` : ''}</span>
+            </div>
+            <p class="mg-small" style="text-align:center">The cover ${esc(n)} sees. Open the guide to read every slide.</p>
+          </section>` : ''}
+          <section class="mg-card" style="display:grid;gap:12px" aria-labelledby="h-birth">
+            <h2 class="mg-h3" id="h-birth">Birth details</h2>
+            <dl class="mg-dl">
+              <dt>Date</dt><dd>${fmtDob(o.birth && o.birth.date)}</dd>
+              <dt>Time</dt><dd>${o.birth && o.birth.time ? esc(fmtTime('2000-01-01T' + o.birth.time)) : 'Unknown'}</dd>
+              <dt>Place</dt><dd>${esc([o.birth && o.birth.city, o.birth && o.birth.country].filter(Boolean).join(', ') || '—')}</dd>
+              ${o.recent_roles ? `<dt>Recent roles</dt><dd>${esc(o.recent_roles)}</dd>` : ''}
+            </dl>
+          </section>
+          ${tech ? `<details class="mg-tech"><summary>Technical detail <span style="font-weight:400;color:var(--muted)">· for Tom</span></summary>
+            <dl class="mg-dl">
+              <dt>job status</dt><dd>${esc(j.status || '—')}</dd>
+              <dt>retry_count</dt><dd>${esc(j.retry_count || 0)}</dd>
+              <dt>model</dt><dd>${esc((o.guide && o.guide.model) || j.model || '—')}</dd>
+              <dt>quality check</dt><dd>${esc((o.guide && o.guide.quality_check) || '—')}</dd>
+              <dt>stripe session</dt><dd>${esc(o.stripe_session_id || '—')}</dd>
+              <dt>last error</dt><dd>${esc(j.last_error || '—')}</dd>
+              ${(o.emails || []).filter((e) => e.error).map((e) => `<dt>${esc(e.type)} error</dt><dd>${esc(e.error)}</dd>`).join('')}
+            </dl></details>` : ''}
+        </aside>
+      </div>
+    </div>`;
+  }
+
+  function viewWaitlist(now) {
+    const q = state.waitlistQ.trim().toLowerCase();
+    const all = state.waitlist.slice().sort((a, b) => toDate(b.signed_up_at) - toDate(a.signed_up_at));
+    const rows = q ? all.filter((w) => `${w.first_name} ${w.email}`.toLowerCase().includes(q)) : all;
+    const week = all.filter((w) => toDate(w.signed_up_at) >= periodStart('week', now)).length;
+    return `<div class="mg-wrap mg-wrap--narrow">
+      <div class="mg-row">
+        <div class="mg-head"><h1 class="mg-h1" tabindex="-1">Waitlist</h1>
+          <p class="mg-lede">${all.length ? `<strong style="color:var(--ink)">${plural(all.length, 'person', 'people')}</strong> ${all.length === 1 ? 'is' : 'are'} waiting to hear from you. ${week} joined this week.` : 'No one on the waitlist yet.'}</p></div>
+        ${all.length ? `<button type="button" class="mg-btn mg-btn--secondary" data-action="csv">${ico('download')}Download as CSV</button>` : ''}
+      </div>
+      ${all.length ? `<label class="mg-search"><span class="sr-only">Search by name or email</span>${ico('search')}
+        <input class="mg-input" id="waitlist-q" type="search" data-filter="waitlist" placeholder="Search by name or email" value="${esc(state.waitlistQ)}" autocomplete="off"></label>` : ''}
+      <div id="waitlist-results">${waitlistResults(rows)}</div>
+    </div>`;
+  }
+  function waitlistResults(rows) {
+    if (!state.waitlist.length) return `<div class="mg-empty">${mark}<p class="mg-empty__title">No signups yet.</p><p class="mg-lede">When someone joins the waitlist on magnella.com, they’ll show up here.</p></div>`;
+    if (!rows.length) return '<p class="mg-small">No one matches that search.</p>';
+    const shown = rows.slice(0, state.waitlistShown);
+    return `<div class="mg-table-wrap"><table class="mg-table mg-table--sm">
+      <thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col" class="mg-right">Joined</th></tr></thead>
+      <tbody>${shown.map((w) => `<tr><td style="font-weight:700">${esc(w.first_name || '—')}</td><td>${esc(w.email)}</td><td class="mg-right mg-nowrap" style="color:var(--muted)">${fmtDay(w.signed_up_at)}, ${fmtTime(w.signed_up_at)}</td></tr>`).join('')}</tbody>
+    </table></div>
+    <div class="mg-row" style="align-items:center;margin-top:14px"><span class="mg-small">Showing ${shown.length} of ${rows.length}</span>
+      ${rows.length > shown.length ? '<button type="button" class="mg-btn mg-btn--secondary" data-action="more-waitlist">Show more</button>' : ''}</div>`;
+  }
+
+  // ── Views: loading / error / auth ─────────────────────────────────────
+  function viewLoading(now) {
+    return `<div class="mg-wrap" aria-busy="true">
+      <div class="mg-head"><div class="mg-eyebrow">${esc(fmtLongDay(now))}</div><h1 class="mg-greet" tabindex="-1">${esc(greeting(now))}</h1></div>
+      <div class="mg-stats">${'<div class="mg-skeleton" style="height:120px"></div>'.repeat(5)}</div>
+      <div style="display:grid;gap:10px">${'<div class="mg-skeleton" style="height:84px"></div>'.repeat(3)}</div>
+      <span class="sr-only">Loading your dashboard</span></div>`;
+  }
+  function viewError() {
+    return `<div class="mg-stage" style="background:var(--bg)"><div class="mg-signcard" role="alert">
+      <h1 class="mg-h1" tabindex="-1" style="font-size:clamp(30px,6vw,40px)">We couldn’t load your orders.</h1>
+      <p class="mg-lede">Try refreshing. Your customers’ guides are not affected; this is only the dashboard.</p>
+      <div class="mg-signcard__actions"><button type="button" class="mg-btn mg-btn--primary" data-action="retry">Refresh</button></div></div></div>`;
+  }
+  function viewSignin() {
+    const si = state.signin;
+    return `<div class="mg-stage"><div class="mg-signcard">
+      <div style="display:grid;gap:12px"><div class="mg-eyebrow">Magnella team</div><h1 class="mg-h1" tabindex="-1">Welcome back.</h1>
+        <p class="mg-lede">Enter your team email and we’ll send you a link to sign in.</p></div>
+      ${si.expired ? '<p class="mg-notice">That sign-in link has expired. They only last an hour. Enter your email and we’ll send a fresh one.</p>' : ''}
+      <form class="mg-form" data-form="signin" novalidate>
+        <div class="mg-field"><label for="si-email">Email address</label>
+          <input class="mg-input" id="si-email" name="email" type="email" autocomplete="email" inputmode="email" placeholder="you@magnella.com" value="${esc(si.email)}"${si.error ? ' aria-invalid="true" aria-describedby="si-err"' : ''}>
+          ${si.error ? `<p class="mg-error" id="si-err" role="alert">${esc(si.error)}</p>` : ''}</div>
+        <button type="submit" class="mg-btn mg-btn--primary mg-btn--lg mg-btn--block">Send my sign-in link</button>
+      </form></div></div>`;
+  }
+  function viewSent() {
+    const si = state.signin;
+    return `<div class="mg-stage"><div class="mg-signcard" role="status">${mark}
+      <h1 class="mg-h1" tabindex="-1">Check your inbox.</h1>
+      <p class="mg-lede">If <strong style="color:var(--ink);word-break:break-all">${esc(si.email)}</strong> is on the team list, a sign-in link is on its way. Open it on this device and you’ll land right back here.</p>
+      <p class="mg-small">The link is good for one hour.</p>
+      <div class="mg-signcard__actions">
+        <button type="button" class="mg-btn mg-btn--secondary" data-action="resend"${si.cooldown ? ' disabled' : ''}>${si.cooldown ? `Send it again in ${si.cooldown}s` : 'Send it again'}</button>
+        <button type="button" class="mg-textbtn" data-action="change-email">Use a different email</button>
+      </div>
+      <p class="mg-small" aria-live="polite">${esc(si.feedback)}</p></div></div>`;
+  }
+  function viewNotAllowed() {
+    return `<div class="mg-stage"><div class="mg-signcard">
+      <h1 class="mg-h1" tabindex="-1" style="font-size:clamp(30px,6vw,40px)">This page is for the Magnella team.</h1>
+      <p class="mg-lede">You’re signed in as <strong style="color:var(--ink);word-break:break-all">${esc((state.me && state.me.email) || 'an email that isn’t on the list')}</strong>. If you think you should have access, write to ${esc(CONFIG.SUPPORT_EMAIL)}.</p>
+      <a href="https://guides.magnella.com/account/" style="font-weight:600">Looking for your guides? Go to your account</a>
+      <div class="mg-signcard__actions"><button type="button" class="mg-btn mg-btn--secondary" data-action="sign-out">Sign out</button></div></div></div>`;
+  }
+
+  // ── Render ────────────────────────────────────────────────────────────
+  function route() {
+    const h = location.hash.replace(/^#\/?/, '');
+    if (h.startsWith('orders/')) return { name: 'order', id: decodeURIComponent(h.slice(7)) };
+    if (h === 'orders') return { name: 'orders' };
+    if (h === 'waitlist') return { name: 'waitlist' };
+    return { name: 'overview' };
+  }
+
+  function render(opts) {
+    opts = opts || {};
+    const now = new Date();
+    const r = route();
+    document.querySelectorAll('[data-signed-in]').forEach((el) => { el.hidden = !(state.screen === 'app'); });
+    document.querySelectorAll('[data-me-email]').forEach((el) => { el.textContent = (state.me && state.me.email) || ''; });
+
+    // Keep focus and caret across re-renders (auto-refresh, filter typing).
+    const active = document.activeElement;
+    const keep = active && active.id && $main.contains(active) ? { id: active.id, start: active.selectionStart, end: active.selectionEnd } : null;
+    const scroll = window.scrollY;
+
+    let html;
+    $main.className = 'mg-main';
+    if (state.screen === 'loading') html = viewLoading(now);
+    else if (state.screen === 'signin') html = viewSignin();
+    else if (state.screen === 'sent') html = viewSent();
+    else if (state.screen === 'notAllowed') html = viewNotAllowed();
+    else if (state.screen === 'error') html = viewError();
+    else {
+      if (r.name === 'overview') { $main.className = 'mg-main mg-main--wash'; html = viewOverview(now); }
+      else if (r.name === 'orders') html = viewOrders(now);
+      else if (r.name === 'waitlist') html = viewWaitlist(now);
+      else { $main.className = 'mg-main mg-main--wash'; html = viewOrder(state.orders.find((o) => o.order_number === r.id), now); }
+    }
+    $main.innerHTML = html;
+
+    // Nav state
+    const attnCount = state.screen === 'app' ? attentionItems(now).length : 0;
+    document.querySelectorAll('[data-attn-badge]').forEach((b) => { b.hidden = !attnCount; b.innerHTML = `${attnCount}<span class="sr-only"> need attention</span>`; });
+    const navRoute = r.name === 'order' ? 'orders' : r.name;
+    document.querySelectorAll('[data-route]').forEach((a) => { if (a.dataset.route === navRoute) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+    document.title = state.screen !== 'app' ? 'Magnella Team'
+      : `${attnCount ? '(' + attnCount + ') ' : ''}${{ overview: 'Overview', orders: 'Orders', waitlist: 'Waitlist', order: 'Order' }[r.name]} · Magnella Team`;
+
+    const routeKey = state.screen + ':' + location.hash;
+    if (keep && !opts.moveFocus) {
+      const el = document.getElementById(keep.id);
+      if (el) { el.focus(); try { el.setSelectionRange(keep.start, keep.end); } catch (e) { /* selects */ } }
+      window.scrollTo(0, scroll);
+    } else if (opts.moveFocus || routeKey !== lastRoute) {
+      const h1 = $main.querySelector('h1');
+      if (h1 && lastRoute !== null) h1.focus({ preventScroll: true });
+      if (routeKey !== lastRoute) window.scrollTo(0, 0);
+    } else {
+      window.scrollTo(0, scroll);
+    }
+    lastRoute = routeKey;
+  }
+
+  function renderResults(id) {
+    const now = new Date();
+    if (id === 'orders') document.getElementById('orders-results').innerHTML = ordersResults(now);
+    if (id === 'waitlist') {
+      const q = state.waitlistQ.trim().toLowerCase();
+      const rows = state.waitlist.slice().sort((a, b) => toDate(b.signed_up_at) - toDate(a.signed_up_at))
+        .filter((w) => !q || `${w.first_name} ${w.email}`.toLowerCase().includes(q));
+      document.getElementById('waitlist-results').innerHTML = waitlistResults(rows);
+    }
+  }
+
+  // ── Events ────────────────────────────────────────────────────────────
+  document.addEventListener('click', (e) => {
+    const t = e.target.closest('[data-action]');
+    if (!t) return;
+    const a = t.dataset.action;
+    if (a === 'period') { state.period = t.dataset.value; render(); }
+    if (a === 'status') { state.filters.status = t.dataset.value; render(); }
+    if (a === 'csv') downloadCsv();
+    if (a === 'more-waitlist') { state.waitlistShown += CONFIG.WAITLIST_PAGE; renderResults('waitlist'); }
+    if (a === 'retry') { state.screen = 'loading'; render(); load(); }
+    if (a === 'sign-out') signOut();
+    if (a === 'resend') sendLink(true);
+    if (a === 'change-email') { state.screen = 'signin'; state.signin.error = ''; state.signin.feedback = ''; render({ moveFocus: true }); }
+  });
+  document.addEventListener('input', (e) => {
+    const f = e.target.dataset && e.target.dataset.filter;
+    if (f === 'q') { state.filters.q = e.target.value; renderResults('orders'); }
+    if (f === 'waitlist') { state.waitlistQ = e.target.value; state.waitlistShown = CONFIG.WAITLIST_PAGE; renderResults('waitlist'); }
+    if (e.target.id === 'si-email' && state.signin.error) { state.signin.error = ''; state.signin.email = e.target.value; render(); }
+  });
+  document.addEventListener('change', (e) => {
+    const f = e.target.dataset && e.target.dataset.filter;
+    if (f === 'product' || f === 'range') { state.filters[f] = e.target.value; render(); }
+  });
+  document.addEventListener('submit', (e) => {
+    if (e.target.dataset.form !== 'signin') return;
+    e.preventDefault();
+    state.signin.email = e.target.email.value.trim();
+    sendLink(false);
+  });
+  window.addEventListener('hashchange', () => render());
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && state.screen === 'app') load({ silent: true }); });
+
+  // ── CSV (waitlist) ────────────────────────────────────────────────────
+  function csvCell(v) {
+    let s = String(v == null ? '' : v);
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;                 // stop spreadsheet formulas
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  }
+  function downloadCsv() {
+    const rows = [['first_name', 'email', 'signed_up_at']].concat(
+      state.waitlist.slice().sort((a, b) => toDate(b.signed_up_at) - toDate(a.signed_up_at)).map((w) => [w.first_name, w.email, w.signed_up_at]));
+    const blob = new Blob(['﻿' + rows.map((r) => r.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `magnella-waitlist-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    announce(`Downloaded ${plural(state.waitlist.length, 'signup', 'signups')}.`);
+  }
+
+  // ── Auth + data (Supabase) ────────────────────────────────────────────
+  const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+  let cooldownTimer = null;
+
+  async function sendLink(isResend) {
+    const si = state.signin;
+    if (!isResend) {
+      if (!si.email) { si.error = 'We’ll need your email to send the link.'; render(); focusEmail(); return; }
+      if (!EMAIL_RE.test(si.email)) { si.error = 'That email doesn’t look quite right. Could you check it once more?'; render(); focusEmail(); return; }
+    }
+    si.error = '';
+    if (state.demo) { afterSend(isResend); return; }
+    // shouldCreateUser:false + same "sent" screen for every email, so the page never reveals who is on the team list.
+    const { error } = await sb.auth.signInWithOtp({ email: si.email, options: { emailRedirectTo: location.origin + location.pathname, shouldCreateUser: false } });
+    if (error) {
+      // An email that isn't a Supabase user comes back as "Signups not allowed"; treat it as sent.
+      const unknownUser = /signups? not allowed|user not found/i.test(error.message || '');
+      if (!unknownUser) {
+        const msg = error.status === 429
+          ? 'We’ve just sent you a link. Give it a minute, then you can ask for another.'
+          : 'Something got in the way on our end. Please try again in a moment.';
+        if (isResend) { si.feedback = msg; render(); return; }
+        si.error = msg; render(); focusEmail(); return;
+      }
+    }
+    afterSend(isResend);
+  }
+  function afterSend(isResend) {
+    const si = state.signin;
+    state.screen = 'sent';
+    si.feedback = isResend ? 'Sent again. Give it a minute or two to arrive.' : '';
+    si.cooldown = 30;
+    clearInterval(cooldownTimer);
+    cooldownTimer = setInterval(() => { si.cooldown -= 1; if (si.cooldown <= 0) { si.cooldown = 0; clearInterval(cooldownTimer); } if (state.screen === 'sent') render(); }, 1000);
+    render({ moveFocus: !isResend });
+  }
+  const focusEmail = () => { const el = document.getElementById('si-email'); if (el) el.focus(); };
+
+  async function signOut() {
+    stopRefresh();
+    if (sb) await sb.auth.signOut();
+    state.me = null; state.orders = []; state.waitlist = [];
+    state.signin = { email: '', error: '', expired: false, cooldown: 0, feedback: '' };
+    state.screen = 'signin';
+    render({ moveFocus: true });
+  }
+
+  async function fetchDashboard() {
+    if (state.demo) return demoFetch(state.demo);
+    const { data: { session } } = await sb.auth.getSession();
+    if (!session) return { status: 401 };
+    const res = await fetch(`${CONFIG.SUPABASE_URL}/functions/v1/${CONFIG.FUNCTION}`, {
+      headers: { Authorization: `Bearer ${session.access_token}`, apikey: CONFIG.SUPABASE_ANON_KEY },
+    });
+    if (res.status === 401 || res.status === 403) return { status: res.status, email: session.user && session.user.email };
+    if (!res.ok) throw new Error('dashboard ' + res.status);
+    return { status: 200, data: await res.json() };
+  }
+
+  async function load(opts) {
+    opts = opts || {};
+    try {
+      const r = await fetchDashboard();
+      if (r.status === 401) { stopRefresh(); state.screen = 'signin'; render({ moveFocus: true }); return; }
+      if (r.status === 403) { stopRefresh(); state.me = { email: r.email }; state.screen = 'notAllowed'; render({ moveFocus: true }); return; }
+      state.me = r.data.me; state.orders = r.data.orders || []; state.waitlist = r.data.waitlist || [];
+      state.loadedAt = new Date(); state.refreshFailedAt = null;
+      state.screen = 'app';
+      render();
+      startRefresh();
+    } catch (err) {
+      if (opts.silent && state.screen === 'app') { state.refreshFailedAt = new Date(); render(); return; }
+      state.screen = 'error'; render({ moveFocus: true });
+    }
+  }
+  function startRefresh() {
+    if (refreshTimer) return;
+    refreshTimer = setInterval(() => { if (!document.hidden && state.screen === 'app') load({ silent: true }); }, CONFIG.REFRESH_MS);
+  }
+  function stopRefresh() { clearInterval(refreshTimer); refreshTimer = null; }
+
+  async function boot() {
+    const params = new URLSearchParams(location.search);
+    if (params.has('demo')) { state.demo = params.get('demo') || 'attention'; return bootDemo(state.demo); }
+    if (!window.supabase || CONFIG.SUPABASE_URL.includes('YOUR-PROJECT')) { state.screen = 'error'; render(); return; }
+    sb = window.supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY);
+    if (/error_code=otp_expired/.test(location.hash)) { state.signin.expired = true; history.replaceState(null, '', location.pathname + location.search); }
+    const { data: { session } } = await sb.auth.getSession();
+    sb.auth.onAuthStateChange((evt, s) => { if (evt === 'SIGNED_IN' && s && (state.screen === 'signin' || state.screen === 'sent')) { state.screen = 'loading'; render(); load(); } });
+    if (!session) { state.screen = 'signin'; render(); return; }
+    state.screen = 'loading'; render(); load();
+  }
+
+  // ── Demo mode (?demo, ?demo=calm, busy, empty, loading, error, signed-out, not-allowed) ──
+  function bootDemo(kind) {
+    if (kind === 'signed-out') { state.screen = 'signin'; return render(); }
+    if (kind === 'expired') { state.screen = 'signin'; state.signin.expired = true; return render(); }
+    if (kind === 'not-allowed') { state.me = { email: 'alex.r@gmail.com' }; state.screen = 'notAllowed'; return render(); }
+    state.me = { email: 'brooke@magnella.com', first_name: 'Brooke', technical: true };
+    state.screen = 'loading'; render();
+    if (kind === 'loading') return;
+    setTimeout(() => load(), 700);
+  }
+  function demoFetch(kind) {
+    if (kind === 'error') return Promise.reject(new Error('demo'));
+    if (!demoFetch.cache) demoFetch.cache = makeDemo(kind, new Date());
+    return Promise.resolve({ status: 200, data: demoFetch.cache });
+  }
+
+  function makeDemo(kind, now) {
+    const sinceMidnight = (now - startOfDay(now)) / 60000;
+    let seq = 10380;
+    let seed = 7;
+    const rand = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
+    const at = (minsAgo) => new Date(now - minsAgo * 60000).toISOString();
+    // Fit "today" orders inside today even early in the morning.
+    const todayMins = (m, maxM) => (m <= 50 || sinceMidnight > maxM + 10 ? m : 50 + (m - 50) * Math.max(0, sinceMidnight - 60) / (maxM - 50));
+    const cities = [['Asheville', 'United States'], ['Toronto', 'Canada'], ['Austin', 'United States'], ['London', 'United Kingdom'], ['Melbourne', 'Australia'], ['Denver', 'United States'], ['Lagos', 'Nigeria'], ['Chicago', 'United States']];
+    const roles = ['Program manager; operations lead at a nonprofit', 'Senior product designer', 'High school teacher, moving into instructional design', 'Founder of a small bakery', 'Nurse practitioner', '', 'Marketing director', 'Software engineer, team lead'];
+    const slides = ['Your Light at a glance', 'How you work best', 'Where your energy leads', 'Your natural strengths', 'What drains you', 'The rooms you shine in', 'The quiet authority', 'Your blind spot', 'Who you work well with', 'What to ask for', 'Your next 90 days', 'A question to keep', 'A note for hard days', 'Your Light, in one line'];
+    const zingers = ['You steady a room without ever raising your voice.', 'You see the shortcut everyone else walks past.', 'Your curiosity is the strategy.', 'People trust you before you’ve said a word.', 'You build the bridge, then cross it first.'];
+    const questions = ['What did this guide put into words for you?', 'What’s one thing you’ll ask for this month?', 'Which slide will you come back to?'];
+
+    function order(name, email, prod, minsAgo, kind, o) {
+      o = o || {};
+      const paid = now - minsAgo * 60000;
+      const t = (m) => new Date(paid + m * 60000).toISOString();
+      const c = cities[seq % cities.length];
+      const rec = {
+        order_number: `MG-${seq++}`, name, email, product: prod,
+        paid_at: t(0), payment_status: kind === 'pending' ? 'pending' : 'paid',
+        amount_cents: null,                        // gap: not stored yet (README › Data gaps)
+        stripe_session_id: `cs_test_${Math.random().toString(36).slice(2, 12)}`,
+        birth: { date: `19${80 + (seq % 18)}-0${1 + (seq % 9)}-1${seq % 9}`, time: seq % 4 === 0 ? null : `0${5 + (seq % 4)}:${10 + (seq % 49)}`, city: c[0], country: c[1] },
+        recent_roles: roles[seq % roles.length],
+        job: null, guide: null, emails: [], reactions: { hearts: [], answers: [] }, checkin: o.checkin || null,
+      };
+      if (kind === 'pending') return rec;
+      rec.emails.push({ type: 'order_confirmation', sent_at: t(0.2), status: 'sent' });
+      const took = o.took || (kind === 'delivered' || kind === 'emailFailed' ? 11 + Math.floor(rand() * 5) : 0);
+      const retries = o.retries != null ? o.retries : (took > 20 ? 1 : 0);
+      const j = rec.job = { status: 'queued', retry_count: 0, started_at: null, writing_started_at: null, editing_started_at: null, finished_at: null, last_error: null, model: '[model id]' };
+      if (kind === 'starting') return rec;
+      j.started_at = j.writing_started_at = t(0.6);
+      j.status = 'writing';
+      if (kind === 'writing') return rec;
+      if (kind === 'retrying' || kind === 'slow') { j.retry_count = 1; j.retry_at = [t(12)]; j.last_error = 'writer: stream ended before final section (auto-retry)'; return rec; }
+      if (kind === 'editing') { j.status = 'editing'; j.editing_started_at = at(1); return rec; }
+      if (kind === 'failed') { j.status = 'failed'; j.retry_count = 2; j.retry_at = [t(12), t(26)]; j.finished_at = t(41); j.last_error = 'writer: timeout after 2 retries (validation failed: missing slide 9)'; return rec; }
+      // delivered / emailFailed
+      j.retry_count = retries; if (retries) { j.retry_at = [t(12)]; j.last_error = 'writer: stream ended before final section (auto-retry)'; }
+      j.editing_started_at = t(took - 4); j.finished_at = t(took); j.status = 'delivered';
+      rec.guide = {
+        url: `https://guides.magnella.com/demo-${rec.order_number.toLowerCase()}.html`, delivered_at: t(took), quality_check: 'passed', model: '[model id]',
+        cover_zinger: zingers[seq % zingers.length], slides: slides.map((title, i) => ({ n: i + 1, title })),
+      };
+      rec.emails.push(kind === 'emailFailed'
+        ? { type: 'guide_ready', sent_at: t(took + 0.1), status: 'failed', error: '550 5.1.1 recipient mailbox unavailable' }
+        : { type: 'guide_ready', sent_at: t(took + 0.1), status: 'sent' });
+      if (o.react && took + 20 < minsAgo) {
+        rec.reactions.hearts = o.react.map((n, i) => ({ slide: n, at: t(took + 20 + i) }));
+        if (o.answers) rec.reactions.answers = o.answers.map((text, i) => ({ q: i + 1, question: questions[i], text, at: t(took + 24 + i) }));
+      }
+      return rec;
+    }
+
+    // History: last 6 days + older (Launch Light was on sale before Lift Light).
+    const names = ['Grace Liu', 'Marcus Webb', 'Tess Romero', 'Ifeoma Nwosu', 'Jordan Kite', 'Elena Vidal', 'Kofi Mensah', 'Rachel Bloom', 'Arjun Kapoor', 'Bea Solano', 'Nora Hale', 'Felix Grant', 'Ines Duarte', 'Owen Pike', 'Lila Moreau', 'Theo Banks', 'Yara Haddad', 'Caleb Stone', 'Mina Park', 'Ezra Cole'];
+    const history = [];
+    const histCount = kind === 'empty' ? 30 : 104;
+    for (let i = 0; i < histCount; i++) {
+      const daysAgo = i < 38 ? 1 + (i % 6) : 7 + Math.floor(rand() * 40);
+      const nm = names[i % names.length];
+      const prod = daysAgo > 7 ? 'launch-light' : (rand() < 0.75 ? 'lift-light' : 'launch-light');
+      const m = sinceMidnight + (daysAgo - 1) * 1440 + 60 + rand() * 1300;
+      const o = { took: rand() < 0.25 ? 23 + Math.floor(rand() * 5) : null, react: rand() < 0.5 ? [3, 7, 11] : null };
+      if (i === 2 && kind === 'attention') o.checkin = { answer: 'not_me', at: at(sinceMidnight + 60) };
+      history.push(order(nm, nm.toLowerCase().replace(/\s+/, '.') + '@gmail.com', prod, m, 'delivered', o));
+    }
+
+    let today = [];
+    const D = 'delivered';
+    if (kind === 'attention' || kind === 'calm') {
+      const calm = kind === 'calm';
+      const L = 'lift-light', N = 'launch-light';
+      const max = 340;
+      today = [
+        order('Sam Patel', 'sam.patel@outlook.com', L, 1, 'starting'),
+        order('Anna Reyes', 'anna.reyes@gmail.com', L, 7, 'writing'),
+        order('Maya Chen', 'mayachen@icloud.com', L, todayMins(36, max), D, { took: 13, react: [2, 6, 9] }),
+        order('Diego Luna', 'diego@lunastudio.co', N, 19, 'retrying'),
+        order('Sarah Mitchell', 'sarah.mitchell@gmail.com', L, calm ? 14 : 48, calm ? 'editing' : 'slow'),
+        order('James Okafor', 'j.okafor@yahoo.com', N, todayMins(95, max), calm ? D : 'failed'),
+        order('Priya Nair', 'priya.nair@gmail.com', L, todayMins(126, max), calm ? D : 'emailFailed', { took: 13 }),
+        order('Leo Martins', 'leo.martins@gmail.com', L, todayMins(195, max), D, { took: 11, react: [1, 4, 12], answers: ['That I can lead without being the loudest person in the room.', 'A clear title for the work I already do.', 'Slide 12, on Monday mornings.'] }),
+        order('Hannah Brooks', 'hbrooks@proton.me', L, todayMins(231, max), D, { took: 26, retries: 1, react: [3, 7, 11], answers: ['That I don’t have to be the loudest to lead. I’ve been apologising for that for years.', 'Ask for the operations director role before someone else names it.', 'Read slide 7 again on Monday morning.'] }),
+        order('Olivia Grant', 'olivia.grant@gmail.com', N, todayMins(268, max), D, { took: 12 }),
+        order('Ruth Adeyemi', 'ruth.a@gmail.com', L, todayMins(302, max), 'pending'),
+        order('Chloe Park', 'chloe.park@hey.com', L, todayMins(331, max), D, { took: 14, react: [5] }),
+      ];
+    } else if (kind === 'busy') {
+      const first = ['Ava', 'Ben', 'Cora', 'Dev', 'Esme', 'Finn', 'Gia', 'Hugo', 'Isla', 'Jude', 'Kai', 'Luz', 'Milo', 'Nia', 'Omar', 'Pia', 'Quinn', 'Rosa', 'Sol', 'Tara', 'Uma', 'Vik', 'Wren', 'Xan', 'Yuki', 'Zoe', 'Abe', 'Bly', 'Cam', 'Dia'];
+      const last = ['Hart', 'Ng', 'Osei', 'Reid', 'Lane', 'Shaw', 'Rossi', 'Kim', 'Ford', 'Vega'];
+      const plan = ['starting', 'writing', 'writing', 'retrying', 'editing', 'slow'];
+      for (let i = 0; i < 30; i++) {
+        const k = i < plan.length ? plan[i] : D;
+        const m = k === 'slow' ? 46 : i < plan.length ? 1 + i * 4 : todayMins(30 + i * 15, 480);
+        const nm = `${first[i]} ${last[i % last.length]}`;
+        today.push(order(nm, `${first[i].toLowerCase()}.${last[i % last.length].toLowerCase()}@gmail.com`, i % 4 === 3 ? 'launch-light' : 'lift-light', m, k, { react: i % 3 === 0 ? [2, 8] : null }));
+      }
+    }
+    const wl = [];
+    const wlNames = ['Grace', 'Marcus', 'Tess', 'Ifeoma', 'Jordan', 'Elena', 'Kofi', 'Rachel', 'Arjun', 'Bea', 'Noor', 'Pat', 'Lucia', 'Sven', 'Ada'];
+    for (let i = 0; i < 212; i++) {
+      const nm = wlNames[i % wlNames.length];
+      wl.push({ first_name: nm, email: `${nm.replace(/\W/g, '').toLowerCase()}${i}@example.com`, signed_up_at: at(i < 9 ? 200 + i * 900 : 9000 + i * 400) });
+    }
+    return { me: state.me, orders: today.concat(history), waitlist: wl, generated_at: now.toISOString() };
+  }
+
+  boot();
+})();
