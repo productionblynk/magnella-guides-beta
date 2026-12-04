@@ -492,3 +492,4 @@ a.mg-stat:hover { border-color: var(--gold-line); background: #FFFDF8; }
   .mg-dialog[open] { margin: 0; width: 100vw; height: 100dvh; gap: 0; background: var(--bg); align-content: start; }
   .mg-dialog__bar { height: 56px; padding: 0 12px; background: var(--ink); }
 }
+.mg-rowlink { cursor: pointer; }
