@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Lift Light · Magnella</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,700;1,500&family=Montserrat:wght@400;500;600&display=swap">
+<!-- Email sequence landing page (2026-12-05). Buttons in Brooke's sequence
+     emails land here: ?t=<token>&a=love|still_taking_in|not_quite, or
+     ?u=<token> to unsubscribe. Talks to the sequence-action edge function. -->
+<style>
+  :root { --gold:#DAAC55; --gold-soft:rgba(218,172,85,0.14); --navy:#0D1423; --ink:#2A2F3A; --mute:#6B6A66; --card:#FFFDF9; --border:#E7DFCD; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:'Montserrat',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; color:var(--ink);
+         background:linear-gradient(155deg,#FBF3E0 0%,#F7F5F0 48%,#E2E7F7 100%) fixed; min-height:100vh; padding:24px 16px 48px; }
+  .wrap { max-width:560px; margin:0 auto; }
+  .brand { font-family:'Cormorant Garamond',Georgia,serif; font-weight:700; font-size:28px; text-align:center; color:var(--navy); margin:16px 0 24px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:16px; padding:32px 28px;
+          box-shadow:0 1px 0 rgba(0,0,0,0.02),0 8px 24px -8px rgba(13,20,35,0.08); }
+  h1 { font-family:'Cormorant Garamond',Georgia,serif; font-weight:500; font-size:28px; margin:0 0 12px; color:var(--navy); text-align:center; }
+  p { font-size:15px; line-height:1.65; margin:0 0 14px; }
+  .center { text-align:center; }
+  .mute { color:var(--mute); }
+  .sign { font-family:'Cormorant Garamond',Georgia,serif; font-size:19px; color:var(--navy); margin-top:18px; }
+  label { display:block; font-size:12px; font-weight:600; letter-spacing:0.5px; text-transform:uppercase; color:var(--mute); margin:18px 0 6px; }
+  label.plain { text-transform:none; letter-spacing:0; font-size:14px; font-weight:500; color:var(--ink); }
+  textarea, input[type=text], input[type=date], input[type=time] { width:100%; padding:11px 14px; border:1px solid var(--border); border-radius:8px;
+          font-family:inherit; font-size:15px; color:var(--ink); background:#fff; }
+  textarea { min-height:110px; resize:vertical; line-height:1.5; }
+  textarea:focus, input:focus { outline:none; border-color:var(--gold); box-shadow:0 0 0 3px rgba(218,172,85,0.15); }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .opt { display:flex; align-items:center; gap:10px; margin:8px 0; font-size:15px; cursor:pointer; }
+  .opt input { width:16px; height:16px; accent-color:var(--gold); }
+  button { width:100%; margin-top:22px; padding:14px 24px; background:var(--gold); color:var(--navy); border:none; border-radius:999px;
+           font-family:inherit; font-size:15px; font-weight:600; cursor:pointer; }
+  button:disabled { opacity:0.6; cursor:default; }
+  .err { display:none; margin-top:14px; padding:12px 14px; border-radius:8px; font-size:14px; background:#FDEBE7; border:1px solid #F4B4AA; color:#8E2A17; }
+  .err.show { display:block; }
+  .intro { background:var(--gold-soft); border-radius:8px; padding:12px 14px; font-size:14px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <p class="brand">Magnella</p>
+
+  <div class="card" id="loading"><p class="center mute">One moment…</p></div>
+
+  <!-- Problem (bad/expired link, network) -->
+  <div class="card" id="vProblem" hidden>
+    <h1>Hmm, something’s off</h1>
+    <p class="center" id="problemMsg"></p>
+  </div>
+
+  <!-- "I love it" → testimonial form -->
+  <div class="card" id="vLove" hidden>
+    <h1>That makes my day</h1>
+    <p class="center">Thank you, <span class="fname"></span>. If you have a moment, I’d love to hear what landed.</p>
+    <form id="fTestimonial" novalidate>
+      <label for="gotRight">What’s one thing your guide got right about you?</label>
+      <textarea id="gotRight" required></textarea>
+      <label for="anythingElse">Anything else you’d like to share? <span style="text-transform:none;font-weight:400">(optional)</span></label>
+      <textarea id="anythingElse"></textarea>
+      <label>How may we share your words?</label>
+      <label class="opt plain"><input type="radio" name="share" value="first_name" checked> With my first name</label>
+      <label class="opt plain"><input type="radio" name="share" value="anonymous"> Anonymously</label>
+      <label class="opt plain"><input type="radio" name="share" value="private"> Please keep it private</label>
+      <button type="submit">Share my words</button>
+      <div class="err" id="errTestimonial"></div>
+    </form>
+  </div>
+
+  <!-- Thank-you after testimonial -->
+  <div class="card" id="vThanks" hidden>
+    <h1>Thank you, truly</h1>
+    <p class="center">Hearing how Lift Light is working for you brings us so much joy.</p>
+    <p class="center sign">Gratefully,<br>Brooke</p>
+  </div>
+
+  <!-- "Still taking it in" -->
+  <div class="card" id="vStill" hidden>
+    <h1>Thank you</h1>
+    <p class="center">No rush. Good things take time to settle. I’ll check in again soon.</p>
+    <p class="center sign">Brooke</p>
+  </div>
+
+  <!-- "It doesn't quite seem like me" → refresh/refund form -->
+  <div class="card" id="vNotQuite" hidden>
+    <h1>Let’s make it right</h1>
+    <p class="center">Thank you for telling me, <span class="fname"></span>.</p>
+    <form id="fRefresh" novalidate>
+      <label for="didntLand">What didn’t land for you? <span style="text-transform:none;font-weight:400">(optional)</span></label>
+      <textarea id="didntLand"></textarea>
+      <p class="intro" style="margin-top:18px">Sometimes a birth time is a little off, and that shifts things. Let’s double-check your details.</p>
+      <div class="row">
+        <div><label for="bDate">Birth date</label><input type="date" id="bDate" required></div>
+        <div><label for="bTime">Birth time</label><input type="time" id="bTime"></div>
+      </div>
+      <label class="opt plain"><input type="checkbox" id="bUnknown"> I’m not sure of my exact birth time</label>
+      <label for="bPlace">Birth place</label>
+      <input type="text" id="bPlace" required>
+      <label>What would you like?</label>
+      <label class="opt plain"><input type="radio" name="choice" value="refresh" checked> Refresh my guide</label>
+      <label class="opt plain"><input type="radio" name="choice" value="refund"> Refund me</label>
+      <button type="submit">Send</button>
+      <div class="err" id="errRefresh"></div>
+    </form>
+  </div>
+
+  <!-- After refresh/refund submit -->
+  <div class="card" id="vOnIt" hidden>
+    <h1>We’re on it</h1>
+    <p class="center" id="onItMsg"></p>
+    <p class="center sign">With care,<br>Brooke</p>
+  </div>
+
+  <!-- Refresh window closed -->
+  <div class="card" id="vClosed" hidden>
+    <h1>I’d love to help</h1>
+    <p class="center">It’s been more than 14 days since your purchase, so this form is closed. Just reply to any of my emails and I’ll help you personally.</p>
+    <p class="center sign">Brooke</p>
+  </div>
+
+  <!-- Unsubscribe -->
+  <div class="card" id="vUnsub" hidden>
+    <h1>You’re unsubscribed</h1>
+    <p class="center">You won’t get any more notes from me. Your guide is still yours, anytime, in your Magnella account.</p>
+    <p class="center sign">With warmth,<br>Brooke</p>
+  </div>
+</div>
+
+<script>
+(() => {
+  // Prod page lives on guides.magnella.com; anything else is staging.
+  const FN = location.hostname === 'guides.magnella.com'
+    ? 'https://eueefsdmdxeluhnbnffq.supabase.co/functions/v1/sequence-action'
+    : 'https://qfgvzullaukybsdsmguf.supabase.co/functions/v1/sequence-action';
+  const q = new URLSearchParams(location.search);
+  const token = q.get('t') || '';
+  const unsubToken = q.get('u') || '';
+  const answer = q.get('a') || '';
+  const $ = (id) => document.getElementById(id);
+  const views = ['loading', 'vProblem', 'vLove', 'vThanks', 'vStill', 'vNotQuite', 'vOnIt', 'vClosed', 'vUnsub'];
+  const show = (id) => views.forEach((v) => { $(v).hidden = v !== id; });
+  const problem = (msg) => { $('problemMsg').textContent = msg || 'Something went wrong. Just reply to the email and Brooke will help personally.'; show('vProblem'); };
+
+  async function call(payload) {
+    const res = await fetch(FN, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    let data = null;
+    try { data = await res.json(); } catch (_) {}
+    return { ok: res.ok, data: data || {} };
+  }
+
+  function onItMessage(choice) {
+    return choice === 'refund'
+      ? 'Your full refund is on its way. You’ll get a confirmation as soon as it’s processed.'
+      : 'We’re double-checking your details and refreshing your guide now. You’ll have it within 24 hours.';
+  }
+
+  async function start() {
+    if (unsubToken) {
+      const r = await call({ action: 'unsubscribe', u: unsubToken });
+      return r.ok ? show('vUnsub') : problem(r.data.error);
+    }
+    if (!token || !['love', 'still_taking_in', 'not_quite'].includes(answer)) return problem('This link looks incomplete. Just reply to the email and Brooke will help personally.');
+    const r = await call({ t: token, action: 'checkin', response: answer });
+    if (!r.ok) return problem(r.data.error);
+    const d = r.data;
+    document.querySelectorAll('.fname').forEach((el) => { el.textContent = d.first_name || 'friend'; });
+
+    if (answer === 'love') return show(d.testimonial_done ? 'vThanks' : 'vLove');
+    if (answer === 'still_taking_in') return show('vStill');
+    // not_quite
+    if (d.refresh_done) { $('onItMsg').textContent = 'Your request is already with me, and I’ll be in touch.'; return show('vOnIt'); }
+    if (!d.refresh_window_open) return show('vClosed');
+    const p = d.prefill || {};
+    $('bDate').value = p.birth_date || '';
+    $('bTime').value = p.birth_time || '';
+    $('bUnknown').checked = !!p.birth_time_unknown;
+    $('bTime').disabled = !!p.birth_time_unknown;
+    $('bPlace').value = p.birth_place || '';
+    show('vNotQuite');
+  }
+
+  $('bUnknown').addEventListener('change', () => { $('bTime').disabled = $('bUnknown').checked; if ($('bUnknown').checked) $('bTime').value = ''; });
+
+  $('fTestimonial').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const err = $('errTestimonial'); err.classList.remove('show');
+    const gotRight = $('gotRight').value.trim();
+    if (!gotRight) { err.textContent = 'Please tell us one thing your guide got right.'; err.classList.add('show'); return; }
+    const btn = ev.target.querySelector('button'); btn.disabled = true;
+    const r = await call({ t: token, action: 'testimonial', got_right: gotRight,
+      anything_else: $('anythingElse').value.trim(), share: (document.querySelector('input[name=share]:checked') || {}).value });
+    btn.disabled = false;
+    if (!r.ok) { err.textContent = r.data.error || 'Something went wrong. Please try again.'; err.classList.add('show'); return; }
+    show('vThanks');
+  });
+
+  $('fRefresh').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const err = $('errRefresh'); err.classList.remove('show');
+    const choice = (document.querySelector('input[name=choice]:checked') || {}).value || 'refresh';
+    const payload = { t: token, action: 'refresh', choice, what_didnt_land: $('didntLand').value.trim(),
+      birth_date: $('bDate').value, birth_time: $('bUnknown').checked ? '' : $('bTime').value,
+      birth_time_unknown: $('bUnknown').checked, birth_place: $('bPlace').value.trim() };
+    if (!payload.birth_date || !payload.birth_place) { err.textContent = 'Please check your birth date and place.'; err.classList.add('show'); return; }
+    const btn = ev.target.querySelector('button'); btn.disabled = true;
+    const r = await call(payload);
+    btn.disabled = false;
+    if (!r.ok) {
+      if (r.data.closed) return show('vClosed');
+      err.textContent = r.data.error || 'Something went wrong. Please try again.'; err.classList.add('show'); return;
+    }
+    $('onItMsg').textContent = onItMessage(choice);
+    show('vOnIt');
+  });
+
+  start().catch(() => problem());
+})();
+</script>
+</body>
+</html>
