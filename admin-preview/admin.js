@@ -892,7 +892,7 @@
     return `<div class="mg-stage"><div class="mg-signcard">
       <div style="display:grid;gap:12px"><div class="mg-eyebrow">Magnella team</div><h1 class="mg-h1" tabindex="-1">Welcome back.</h1>
         <p class="mg-lede">Enter your team email and we’ll send you a link to sign in.</p></div>
-      ${si.expired ? '<p class="mg-notice">That sign-in link has expired. They only last an hour. Enter your email and we’ll send a fresh one.</p>' : ''}
+      ${si.expired ? '<p class="mg-notice">That sign-in link has expired or was already used. Enter your email and we’ll send a fresh one.</p>' : ''}
       <form class="mg-form" data-form="signin" novalidate>
         <div class="mg-field"><label for="si-email">Email address</label>
           <input class="mg-input" id="si-email" name="email" type="email" autocomplete="email" inputmode="email" placeholder="you@magnella.com" value="${esc(si.email)}"${si.error ? ' aria-invalid="true" aria-describedby="si-err"' : ''}>
@@ -906,11 +906,39 @@
       <h1 class="mg-h1" tabindex="-1">Check your inbox.</h1>
       <p class="mg-lede">If <strong style="color:var(--ink);word-break:break-all">${esc(si.email)}</strong> is on the team list, a sign-in link is on its way. Open it on this device and you’ll land right back here.</p>
       <p class="mg-small">The link is good for one hour.</p>
+      <form class="mg-form" data-form="code" novalidate style="width:100%;text-align:left">
+        <div class="mg-field"><label for="si-code">Or type the code from the email</label>
+          <input class="mg-input" id="si-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="Code from the email" value="${esc(si.code || '')}"${si.codeError ? ' aria-invalid="true" aria-describedby="si-code-err"' : ''}>
+          ${si.codeError ? `<p class="mg-error" id="si-code-err" role="alert">${esc(si.codeError)}</p>` : ''}</div>
+        <button type="submit" class="mg-btn mg-btn--primary mg-btn--block"${si.verifying ? ' disabled' : ''}>${si.verifying ? 'Checking…' : 'Sign in with code'}</button>
+      </form>
       <div class="mg-signcard__actions">
         <button type="button" class="mg-btn mg-btn--secondary" data-action="resend"${si.cooldown ? ' disabled' : ''}>${si.cooldown ? `Send it again in ${si.cooldown}s` : 'Send it again'}</button>
         <button type="button" class="mg-textbtn" data-action="change-email">Use a different email</button>
       </div>
       <p class="mg-small" aria-live="polite">${esc(si.feedback)}</p></div></div>`;
+  }
+  // Arrived from the email link (2026-12-03): one tap uses the token, so
+  // email security scanners that open links can't burn it first.
+  function viewConfirm() {
+    const si = state.signin;
+    return `<div class="mg-stage"><div class="mg-signcard">${mark}
+      <div style="display:grid;gap:12px"><div class="mg-eyebrow">Magnella team</div>
+        <h1 class="mg-h1" tabindex="-1">One tap and you’re in.</h1>
+        <p class="mg-lede">Press the button to open the dashboard.</p></div>
+      <button type="button" class="mg-btn mg-btn--primary mg-btn--lg mg-btn--block" data-action="confirm-signin"${si.verifying ? ' disabled' : ''}>${si.verifying ? 'Signing you in…' : 'Sign me in'}</button>
+      <p class="mg-small">We ask for this one tap so email security filters can’t use up your link before you do.</p></div></div>`;
+  }
+  async function confirmSignin() {
+    if (state.demo) return bootDemo('attention');
+    const tok = state.pendingToken;
+    if (!tok) { state.screen = 'signin'; render({ moveFocus: true }); return; }
+    state.signin.verifying = true; render();
+    const { data, error } = await sb.auth.verifyOtp(tok);
+    state.signin.verifying = false;
+    state.pendingToken = null;
+    if (error || !data || !data.session) { state.signin.expired = true; state.screen = 'signin'; render({ moveFocus: true }); return; }
+    state.screen = 'loading'; render(); load();
   }
   function viewNotAllowed() {
     return `<div class="mg-stage"><div class="mg-signcard">
@@ -950,6 +978,7 @@
     if (state.screen === 'loading') html = viewLoading(now);
     else if (state.screen === 'signin') html = viewSignin();
     else if (state.screen === 'sent') html = viewSent();
+    else if (state.screen === 'confirm') html = viewConfirm();
     else if (state.screen === 'notAllowed') html = viewNotAllowed();
     else if (state.screen === 'error') html = viewError();
     else {
@@ -1014,6 +1043,7 @@
     if (a === 'retry') { state.screen = 'loading'; render(); load(); }
     if (a === 'sign-out') signOut();
     if (a === 'resend') sendLink(true);
+    if (a === 'confirm-signin') confirmSignin();
     if (a === 'viewmode') { state.viewMode = t.dataset.value === 'text' ? 'text' : 'preview'; render(); }
     if (a === 'expand') { const o = state.orders.find((x) => x.order_number === t.dataset.order); if (o && o.guide && o.guide.url) openExpanded(o); }
     if (a === 'slide') {
@@ -1033,13 +1063,30 @@
     if (f === 'waitlist') { state.waitlistQ = e.target.value; state.waitlistShown = CONFIG.WAITLIST_PAGE; renderResults('waitlist'); }
     if (f === 'customers') { state.customersQ = e.target.value; render(); }
     if (f === 'guides') { state.guidesQ = e.target.value; render(); }
+    if (e.target.id === 'si-code') { state.signin.code = e.target.value; if (state.signin.codeError) { state.signin.codeError = ''; render(); } }
     if (e.target.id === 'si-email' && state.signin.error) { state.signin.error = ''; state.signin.email = e.target.value; render(); }
   });
   document.addEventListener('change', (e) => {
     const f = e.target.dataset && e.target.dataset.filter;
     if (f === 'product' || f === 'range') { state.filters[f] = e.target.value; render(); }
   });
-  document.addEventListener('submit', (e) => {
+  document.addEventListener('submit', async (e) => {
+    if (e.target.dataset.form === 'code') {
+      // Sign in with the code from the email (2026-12-03).
+      e.preventDefault();
+      const si = state.signin;
+      const token = String(e.target.code.value || '').replace(/\D/g, '');
+      si.code = token;
+      if (token.length < 6) { si.codeError = 'That code didn’t work. Check the numbers, or ask for a new email.'; render(); return; }
+      if (state.demo) { si.codeError = ''; return bootDemo('attention'); }
+      si.codeError = ''; si.verifying = true; render();
+      const res = await sb.auth.verifyOtp({ email: si.email, token, type: 'email' });
+      si.verifying = false;
+      if (res.error || !res.data || !res.data.session) { si.codeError = 'That code didn’t work. Check the numbers, or ask for a new email.'; render(); return; }
+      si.code = '';
+      state.screen = 'loading'; render(); load();
+      return;
+    }
     if (e.target.dataset.form !== 'signin') return;
     e.preventDefault();
     state.signin.email = e.target.email.value.trim();
@@ -1159,6 +1206,18 @@
     if (!window.supabase || CONFIG.SUPABASE_URL.includes('YOUR-PROJECT')) { state.screen = 'error'; render(); return; }
     sb = window.supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY);
     if (/error_code=otp_expired/.test(location.hash)) { state.signin.expired = true; history.replaceState(null, '', location.pathname + location.search); }
+    // Scanner-proof sign-in (2026-12-03): the email link lands here with
+    // ?token_hash=...; it's only used when the person taps "Sign me in".
+    const th = params.get('token_hash');
+    if (th) {
+      const type = ['email', 'magiclink', 'signup', 'invite'].includes(params.get('type')) ? params.get('type') : 'email';
+      params.delete('token_hash'); params.delete('type');
+      const q = params.toString();
+      history.replaceState(null, '', location.pathname + (q ? '?' + q : '') + location.hash);
+      state.pendingToken = { token_hash: th, type };
+      state.screen = 'confirm'; render({ moveFocus: true });
+      return;
+    }
     const { data: { session } } = await sb.auth.getSession();
     sb.auth.onAuthStateChange((evt, s) => { if (evt === 'SIGNED_IN' && s && (state.screen === 'signin' || state.screen === 'sent')) { state.screen = 'loading'; render(); load(); } });
     if (!session) { state.screen = 'signin'; render(); return; }
@@ -1169,6 +1228,8 @@
   function bootDemo(kind) {
     if (kind === 'signed-out') { state.screen = 'signin'; return render(); }
     if (kind === 'expired') { state.screen = 'signin'; state.signin.expired = true; return render(); }
+    if (kind === 'confirm') { state.screen = 'confirm'; return render(); }
+    if (kind === 'sent') { state.signin.email = 'brooke@magnella.com'; state.screen = 'sent'; return render(); }
     if (kind === 'not-allowed') { state.me = { email: 'alex.r@gmail.com' }; state.screen = 'notAllowed'; return render(); }
     state.me = { email: 'brooke@magnella.com', first_name: 'Brooke', technical: true };
     state.screen = 'loading'; render();
