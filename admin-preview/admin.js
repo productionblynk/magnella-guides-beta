@@ -58,7 +58,9 @@
     orders: [], waitlist: [],
     loadedAt: null, refreshFailedAt: null,
     period: 'today',
-    filters: { q: '', status: 'all', product: 'all', range: 'today' },
+    filters: { q: '', status: 'all', product: 'all', range: 'all' }, // 'all' so earlier days aren't hidden
+    slideAt: {},                // order_number -> slide index in the guide viewer
+    customersQ: '', guidesQ: '',
     waitlistQ: '', waitlistShown: CONFIG.WAITLIST_PAGE,
     signin: { email: '', error: '', expired: false, cooldown: 0, feedback: '' },
     demo: null,
@@ -86,6 +88,22 @@
   const fmtDob = (v) => (v ? new Date(v + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '—');
   const fmtMoney = (cents) => (cents / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: cents % 100 ? 2 : 0 });
   const emailOf = (o, type) => (o.emails || []).filter((e) => e.type === type).sort((a, b) => toDate(b.sent_at) - toDate(a.sent_at))[0] || null;
+  // Guide slide bodies are generator HTML. Rebuild them from text only:
+  // paragraphs stay paragraphs, <span class="key"> becomes <strong>, everything else is plain text.
+  function bodyHtml(html) {
+    if (!html) return '';
+    const doc = new DOMParser().parseFromString(`<div>${html}</div>`, 'text/html');
+    const walk = (node) => Array.from(node.childNodes).map((c) => {
+      if (c.nodeType === 3) return esc(c.textContent);
+      if (c.nodeType !== 1) return '';
+      const inner = walk(c);
+      if (c.classList && c.classList.contains('key')) return `<strong>${inner}</strong>`;
+      if (c.tagName === 'P') return `<p>${inner}</p>`;
+      if (c.tagName === 'BR') return '<br>';
+      return inner;
+    }).join('');
+    return walk(doc.body.firstChild);
+  }
   const announce = (msg) => { $live.textContent = ''; setTimeout(() => { $live.textContent = msg; }, 50); };
 
   // ── Derivations ───────────────────────────────────────────────────────
@@ -318,7 +336,7 @@
     return `<div class="mg-wrap">
       <div class="mg-row">
         <div class="mg-head"><h1 class="mg-h1" tabindex="-1">Orders</h1><p class="mg-small">${plural(state.orders.length, 'order', 'orders')} in all · newest first</p></div>
-        <span class="mg-small mg-only-desktop" style="display:inline-flex;gap:8px;align-items:center">Group by customer <span class="mg-soon">Soon</span></span>
+        <a class="mg-small mg-only-desktop" href="#/customers" style="font-weight:600">Group by customer ›</a>
       </div>
       <div class="mg-filters">
         <label class="mg-search"><span class="sr-only">Search by name or email</span>${ico('search')}
@@ -464,14 +482,7 @@
         </div>
 
         <aside class="mg-col-side" style="gap:22px">
-          ${o.guide ? `<section class="mg-card mg-preview" aria-label="Guide cover">
-            <div class="mg-phone">
-              <div><div class="mg-phone__product">${product(o.product)}</div><p class="mg-phone__title">For ${esc(n)}</p></div>
-              ${o.guide.cover_zinger ? `<p class="mg-phone__zinger">“${esc(o.guide.cover_zinger)}”</p>` : '<span></span>'}
-              <span class="mg-phone__foot">Magnella${slideCount ? ` · ${slideCount} slides` : ''}</span>
-            </div>
-            <p class="mg-small" style="text-align:center">The cover ${esc(n)} sees. Open the guide to read every slide.</p>
-          </section>` : ''}
+          ${o.guide ? guideViewer(o) : ''}
           <section class="mg-card" style="display:grid;gap:12px" aria-labelledby="h-birth">
             <h2 class="mg-h3" id="h-birth">Birth details</h2>
             <dl class="mg-dl">
@@ -491,6 +502,233 @@
               <dt>last error</dt><dd>${esc(j.last_error || '—')}</dd>
               ${(o.emails || []).filter((e) => e.error).map((e) => `<dt>${esc(e.type)} error</dt><dd>${esc(e.error)}</dd>`).join('')}
             </dl></details>` : ''}
+        </aside>
+      </div>
+    </div>`;
+  }
+
+  // ── Guide viewer (read-only; reactions can't be added from here) ──────
+  // Pages: cover, every content slide, then the reflection slide with their answers.
+  function guidePages(o) {
+    const g = o.guide;
+    const n = first(o.name);
+    const pages = [{ kind: 'cover' }];
+    (g.slides || []).filter((s) => s.n > 1).forEach((s) => pages.push({ kind: 'slide', s }));
+    const qs = g.reflect_questions || [];
+    if (qs.length) pages.push({ kind: 'reflect', qs });
+    return { pages, n };
+  }
+  function guideViewer(o) {
+    const { pages, n } = guidePages(o);
+    const total = pages.length;
+    const i = Math.min(Math.max(state.slideAt[o.order_number] || 0, 0), total - 1);
+    const p = pages[i];
+    const hearted = new Set(((o.reactions && o.reactions.hearts) || []).map((h) => h.slide));
+    const answers = {};
+    ((o.reactions && o.reactions.answers) || []).forEach((a) => { answers[a.q] = a.text; });
+    let inner;
+    if (p.kind === 'cover') {
+      inner = `<div><div class="mg-phone__product">${product(o.product)}</div><p class="mg-phone__title">For ${esc(n)}</p></div>
+        ${o.guide.cover_zinger ? `<p class="mg-phone__zinger">“${esc(o.guide.cover_zinger)}”</p>` : '<span></span>'}`;
+    } else if (p.kind === 'slide') {
+      const s = p.s;
+      inner = `<div class="mg-slide">
+          ${hearted.has(s.n) ? `<span class="mg-slide__heart" title="${esc(n)} hearted this slide"><svg viewBox="0 0 24 24" aria-hidden="true">${P.heart}</svg><span class="sr-only">${esc(n)} hearted this slide</span></span>` : ''}
+          ${s.eyebrow ? `<div class="mg-phone__product">${esc(s.eyebrow)}</div>` : ''}
+          ${s.headline ? `<p class="mg-slide__headline">${esc(s.headline)}</p>` : ''}
+          <div class="mg-slide__body">${bodyHtml(s.body)}</div>
+        </div>`;
+    } else {
+      inner = `<div class="mg-slide"><div class="mg-phone__product">A few questions to sit with</div>
+          ${p.qs.map((q, k) => `<div class="mg-slide__q"><p class="mg-slide__qtext">${k + 1}. ${esc(q)}</p>
+            <p class="mg-slide__answer">${answers[k + 1] ? '“' + esc(answers[k + 1]) + '”' : '<em>No answer yet</em>'}</p></div>`).join('')}
+        </div>`;
+    }
+    return `<section class="mg-card mg-preview" aria-label="${esc(n)}’s guide">
+      <div class="mg-phone${p.kind === 'cover' ? '' : ' mg-phone--slide'}">
+        ${inner}
+        <span class="mg-phone__foot">Magnella · Slide ${i + 1} of ${total}</span>
+      </div>
+      <div class="mg-pager">
+        <button type="button" class="mg-pager__btn" data-action="slide" data-order="${esc(o.order_number)}" data-value="${i - 1}"${i === 0 ? ' disabled' : ''} aria-label="Previous slide">${ico('chevL')}</button>
+        <span class="mg-small" aria-live="polite">${i + 1} / ${total}</span>
+        <button type="button" class="mg-pager__btn" data-action="slide" data-order="${esc(o.order_number)}" data-value="${i + 1}"${i === total - 1 ? ' disabled' : ''} aria-label="Next slide">${ico('chevR')}</button>
+      </div>
+      <p class="mg-small" style="text-align:center">Exactly what ${esc(n)} reads, hearts included. Read-only, so nothing here changes their guide.</p>
+    </section>`;
+  }
+
+  // ── Customers ─────────────────────────────────────────────────────────
+  function customers(now) {
+    const m = new Map();
+    state.orders.forEach((o) => {
+      const k = String(o.email || '').toLowerCase();
+      if (!m.has(k)) m.set(k, { email: o.email, name: o.name, orders: [] });
+      m.get(k).orders.push(o);
+    });
+    return [...m.values()].map((c) => {
+      c.orders.sort((a, b) => toDate(b.paid_at) - toDate(a.paid_at));
+      c.name = c.orders[0].name;
+      c.latest = c.orders[0];
+      c.hearts = c.orders.reduce((t, o) => t + ((o.reactions && o.reactions.hearts) || []).length, 0);
+      c.answers = c.orders.reduce((t, o) => t + ((o.reactions && o.reactions.answers) || []).length, 0);
+      c.attention = c.orders.some((o) => needsAttention(o, statusOf(o, now)));
+      return c;
+    }).sort((a, b) => toDate(b.latest.paid_at) - toDate(a.latest.paid_at));
+  }
+  const customerHref = (c) => `#/customers/${encodeURIComponent(String(c.email).toLowerCase())}`;
+
+  function viewCustomers(now) {
+    const all = customers(now);
+    const q = state.customersQ.trim().toLowerCase();
+    const rows = q ? all.filter((c) => `${c.name} ${c.email}`.toLowerCase().includes(q)) : all;
+    const reacts = (c) => [c.hearts ? `♥ ${c.hearts}` : '', c.answers ? plural(c.answers, 'answer', 'answers') : ''].filter(Boolean).join(' · ') || '—';
+    return `<div class="mg-wrap">
+      <div class="mg-head"><h1 class="mg-h1" tabindex="-1">Customers</h1><p class="mg-small">${plural(all.length, 'person', 'people')} · newest purchase first</p></div>
+      <label class="mg-search"><span class="sr-only">Search customers</span>${ico('search')}
+        <input class="mg-input" id="customers-q" type="search" data-filter="customers" placeholder="Search by name or email" value="${esc(state.customersQ)}" autocomplete="off"></label>
+      ${!rows.length ? `<p class="mg-small">${all.length ? 'No one matches that search.' : 'No customers yet.'}</p>` : `
+      <div class="mg-table-wrap mg-only-desktop"><table class="mg-table">
+        <thead><tr><th scope="col">Customer</th><th scope="col">Orders</th><th scope="col">Latest</th><th scope="col">Status</th><th scope="col">Reactions</th></tr></thead>
+        <tbody>${rows.map((c) => `<tr>
+          <td><a class="mg-name" href="${customerHref(c)}">${esc(c.name)}</a><span class="mg-sub">${esc(c.email)}</span></td>
+          <td>${c.orders.length}</td>
+          <td class="mg-nowrap">${product(c.latest.product)} · ${fmtWhen(c.latest.paid_at, now)}</td>
+          <td>${pill(statusOf(c.latest, now))}</td>
+          <td class="mg-nowrap">${esc(reacts(c))}</td>
+        </tr>`).join('')}</tbody></table></div>
+      <ul class="mg-list mg-only-phone">${rows.map((c) => `<li><a class="mg-ocard" href="${customerHref(c)}">
+        <span class="mg-ocard__top"><span class="mg-ocard__name">${esc(c.name)}</span><span class="mg-ocard__line">${plural(c.orders.length, 'order', 'orders')}</span></span>
+        <span class="mg-ocard__line">${esc(c.email)}</span>
+        <span>${pill(statusOf(c.latest, now))}</span>
+        <span style="font-size:13px">${esc(reacts(c))}</span>
+      </a></li>`).join('')}</ul>`}
+    </div>`;
+  }
+
+  function viewCustomer(email, now) {
+    const c = customers(now).find((x) => String(x.email).toLowerCase() === email);
+    if (!c) return `<div class="mg-wrap mg-wrap--narrow"><a class="mg-back" href="#/customers">${ico('chevL')}All customers</a>
+      <div class="mg-empty">${mark}<h1 class="mg-empty__title" tabindex="-1">We couldn’t find that customer.</h1></div></div>`;
+    const n = first(c.name);
+    const answers = [];
+    c.orders.forEach((o) => ((o.reactions && o.reactions.answers) || []).forEach((a) => answers.push({ o, a })));
+    const latest = c.latest;
+    return `<div class="mg-wrap">
+      <a class="mg-back" href="#/customers">${ico('chevL')}All customers</a>
+      <section style="display:grid;gap:14px">
+        <div class="mg-eyebrow">Customer · ${plural(c.orders.length, 'order', 'orders')}</div>
+        <h1 class="mg-h1" tabindex="-1">${esc(c.name)}</h1>
+        <p class="mg-lede">${esc(c.email)} · First bought ${esc(fmtLongDay(c.orders[c.orders.length - 1].paid_at))}</p>
+        <div class="mg-actions">
+          ${latest.guide && latest.guide.url ? `<a class="mg-btn mg-btn--primary mg-btn--lg" href="${esc(latest.guide.url)}" target="_blank" rel="noopener">View ${esc(n)}’s latest guide ↗<span class="sr-only"> (opens in a new tab)</span></a>` : ''}
+          <a class="mg-btn mg-btn--secondary mg-btn--lg" href="mailto:${esc(c.email)}">${ico('mail')}Email ${esc(n)}</a>
+        </div>
+      </section>
+      <div class="mg-cols">
+        <div class="mg-col-main" style="gap:22px">
+          <section class="mg-card mg-card--raised" style="display:grid;gap:14px" aria-labelledby="h-co"><h2 class="mg-h2" id="h-co">Orders</h2>
+            <ul class="mg-list">${c.orders.map((o) => `<li><a class="mg-ocard" href="${orderHref(o)}">
+              <span class="mg-ocard__top"><span class="mg-ocard__name">${product(o.product)} · ${esc(o.order_number)}</span><span class="mg-ocard__line">${fmtWhen(o.paid_at, now)}</span></span>
+              <span>${pill(statusOf(o, now))}</span>
+              ${o.guide && o.guide.cover_zinger ? `<span class="mg-ocard__line" style="font-style:italic">“${esc(o.guide.cover_zinger)}”</span>` : ''}
+            </a></li>`).join('')}</ul></section>
+          <section class="mg-card mg-card--raised" style="display:grid;gap:14px" aria-labelledby="h-ca"><h2 class="mg-h2" id="h-ca">What ${esc(n)} told us</h2>
+            ${answers.length ? answers.map(({ o, a }) => `<div class="mg-quote"><span class="mg-quote__q">${esc(a.question || 'Reflection ' + a.q)}${c.orders.length > 1 ? ' · ' + esc(o.order_number) : ''}</span><p class="mg-quote__a">“${esc(a.text)}”</p></div>`).join('')
+              : `<p class="mg-small">${esc(n)} hasn’t answered the reflection questions yet.</p>`}
+            ${c.hearts ? `<p class="mg-small">${esc(n)} hearted ${plural(c.hearts, 'slide', 'slides')}. Open an order to see which.</p>` : ''}
+          </section>
+        </div>
+        <aside class="mg-col-side" style="gap:22px">
+          <section class="mg-card" style="display:grid;gap:12px" aria-labelledby="h-cb"><h2 class="mg-h3" id="h-cb">Birth details</h2>
+            <dl class="mg-dl">
+              <dt>Date</dt><dd>${fmtDob(latest.birth && latest.birth.date)}</dd>
+              <dt>Time</dt><dd>${latest.birth && latest.birth.time ? esc(fmtTime('2000-01-01T' + latest.birth.time)) : 'Unknown'}</dd>
+              <dt>Place</dt><dd>${esc([latest.birth && latest.birth.city, latest.birth && latest.birth.country].filter(Boolean).join(', ') || '—')}</dd>
+              ${latest.recent_roles ? `<dt>Recent roles</dt><dd>${esc(latest.recent_roles)}</dd>` : ''}
+            </dl></section>
+        </aside>
+      </div>
+    </div>`;
+  }
+
+  // ── Guides library ────────────────────────────────────────────────────
+  function viewGuides(now) {
+    const all = state.orders.filter((o) => o.guide).sort((a, b) => toDate(b.guide.delivered_at) - toDate(a.guide.delivered_at));
+    const q = state.guidesQ.trim().toLowerCase();
+    const f = state.filters.product;
+    const rows = all.filter((o) => (!q || `${o.name} ${o.email} ${o.guide.cover_zinger || ''}`.toLowerCase().includes(q)) && (f === 'all' || o.product === f));
+    return `<div class="mg-wrap">
+      <div class="mg-head"><h1 class="mg-h1" tabindex="-1">Guides</h1><p class="mg-small">${plural(all.length, 'guide', 'guides')} delivered · newest first</p></div>
+      <div class="mg-filters">
+        <label class="mg-search"><span class="sr-only">Search guides</span>${ico('search')}
+          <input class="mg-input" id="guides-q" type="search" data-filter="guides" placeholder="Search by name or cover line" value="${esc(state.guidesQ)}" autocomplete="off"></label>
+        <select class="mg-select" id="guides-product" data-filter="product" aria-label="Product">
+          <option value="all"${f === 'all' ? ' selected' : ''}>All products</option>
+          <option value="lift-light"${f === 'lift-light' ? ' selected' : ''}>Lift Light</option>
+          <option value="launch-light"${f === 'launch-light' ? ' selected' : ''}>Launch Light</option>
+        </select>
+      </div>
+      ${rows.length ? `<ul class="mg-gallery">${rows.map((o) => {
+        const h = ((o.reactions && o.reactions.hearts) || []).length;
+        const a = ((o.reactions && o.reactions.answers) || []).length;
+        return `<li class="mg-gcard">
+          <a class="mg-gcard__cover" href="${orderHref(o)}">
+            <span class="mg-phone__product">${product(o.product)}</span>
+            <span class="mg-gcard__name">For ${esc(first(o.name))}</span>
+            ${o.guide.cover_zinger ? `<span class="mg-gcard__zinger">“${esc(o.guide.cover_zinger)}”</span>` : ''}
+          </a>
+          <div class="mg-gcard__meta"><span>${esc(o.name)} · ${fmtDay(o.guide.delivered_at)}</span><span>${h ? '♥ ' + h : ''}${h && a ? ' · ' : ''}${a ? plural(a, 'answer', 'answers') : ''}</span></div>
+          <div class="mg-gcard__links"><a href="${orderHref(o)}">Read here</a>${o.guide.url ? `<a href="${esc(o.guide.url)}" target="_blank" rel="noopener">Open guide ↗<span class="sr-only"> (opens in a new tab)</span></a>` : ''}</div>
+        </li>`;
+      }).join('')}</ul>` : `<p class="mg-small">${all.length ? 'No guides match.' : 'No guides delivered yet.'}</p>`}
+    </div>`;
+  }
+
+  // ── Feedback ──────────────────────────────────────────────────────────
+  function viewFeedback(now) {
+    const answers = [];
+    const slideCount = {};
+    const byPos = {};
+    let heartTotal = 0;
+    state.orders.forEach((o) => {
+      const r = o.reactions || {};
+      (r.answers || []).forEach((a) => answers.push({ o, a }));
+      const titles = {};
+      ((o.guide && o.guide.slides) || []).forEach((s) => { titles[s.n] = s.title; });
+      (r.hearts || []).forEach((h) => {
+        heartTotal += 1;
+        byPos[h.slide] = (byPos[h.slide] || 0) + 1;
+        const t = titles[h.slide];
+        if (t) { const k = t.trim(); slideCount[k] = slideCount[k] || { title: k, count: 0, who: [] }; slideCount[k].count += 1; slideCount[k].who.push(o); }
+      });
+    });
+    answers.sort((x, y) => toDate(y.a.at) - toDate(x.a.at));
+    const topTitles = Object.values(slideCount).sort((a, b) => b.count - a.count).slice(0, 10);
+    const positions = Object.entries(byPos).map(([n, c]) => ({ n: Number(n), c })).sort((a, b) => b.c - a.c).slice(0, 8);
+    const maxPos = positions.length ? positions[0].c : 1;
+    const readers = new Set(state.orders.filter((o) => o.reactions && ((o.reactions.hearts || []).length || (o.reactions.answers || []).length)).map((o) => o.order_number)).size;
+    const delivered = state.orders.filter((o) => o.guide).length;
+    return `<div class="mg-wrap">
+      <div class="mg-head"><h1 class="mg-h1" tabindex="-1">Feedback</h1>
+        <p class="mg-lede">${readers ? `${readers} of ${plural(delivered, 'guide', 'guides')} have reactions so far: ${plural(heartTotal, 'heart', 'hearts')} and ${plural(answers.length, 'reflection answer', 'reflection answers')}.` : 'No reactions yet. Hearts and reflection answers show up here as people read their guides.'}</p></div>
+      <div class="mg-cols">
+        <div class="mg-col-main" style="gap:22px">
+          <section class="mg-card mg-card--raised" style="display:grid;gap:16px" aria-labelledby="h-fa"><h2 class="mg-h2" id="h-fa">Reflection answers</h2>
+            ${answers.length ? answers.map(({ o, a }) => `<div class="mg-quote">
+                <span class="mg-quote__q"><a href="${orderHref(o)}" style="color:var(--ink);font-weight:700">${esc(o.name)}</a> · ${esc(a.question || 'Reflection ' + a.q)}${a.at ? ' · ' + fmtWhen(a.at, now) : ''}</span>
+                <p class="mg-quote__a">“${esc(a.text)}”</p></div>`).join('')
+              : '<p class="mg-small">No answers yet.</p>'}
+          </section>
+        </div>
+        <aside class="mg-col-side" style="gap:22px">
+          <section class="mg-card" style="display:grid;gap:12px" aria-labelledby="h-ft"><h2 class="mg-h3" id="h-ft">Most-hearted slides</h2>
+            ${topTitles.length ? `<ol class="mg-rank">${topTitles.map((t) => `<li><span>${esc(t.title)}</span><span class="mg-rank__n">♥ ${t.count}</span></li>`).join('')}</ol>`
+              : '<p class="mg-small">No hearts yet.</p>'}
+          </section>
+          ${positions.length ? `<section class="mg-card" style="display:grid;gap:12px" aria-labelledby="h-fp"><h2 class="mg-h3" id="h-fp">Hearts by slide number</h2>
+            <ul class="mg-bars">${positions.map((p) => `<li><span>Slide ${p.n}</span><span class="mg-bars__bar"><span style="width:${Math.round((p.c / maxPos) * 100)}%"></span></span><span class="mg-rank__n">${p.c}</span></li>`).join('')}</ul>
+            <p class="mg-small">Every guide is different, so this shows where in the guide people tend to heart.</p></section>` : ''}
         </aside>
       </div>
     </div>`;
@@ -577,6 +815,10 @@
     if (h.startsWith('orders/')) return { name: 'order', id: decodeURIComponent(h.slice(7)) };
     if (h === 'orders') return { name: 'orders' };
     if (h === 'waitlist') return { name: 'waitlist' };
+    if (h.startsWith('customers/')) return { name: 'customer', id: decodeURIComponent(h.slice(10)).toLowerCase() };
+    if (h === 'customers') return { name: 'customers' };
+    if (h === 'guides') return { name: 'guides' };
+    if (h === 'feedback') return { name: 'feedback' };
     return { name: 'overview' };
   }
 
@@ -603,6 +845,10 @@
       if (r.name === 'overview') { $main.className = 'mg-main mg-main--wash'; html = viewOverview(now); }
       else if (r.name === 'orders') html = viewOrders(now);
       else if (r.name === 'waitlist') html = viewWaitlist(now);
+      else if (r.name === 'customers') html = viewCustomers(now);
+      else if (r.name === 'customer') { $main.className = 'mg-main mg-main--wash'; html = viewCustomer(r.id, now); }
+      else if (r.name === 'guides') html = viewGuides(now);
+      else if (r.name === 'feedback') html = viewFeedback(now);
       else { $main.className = 'mg-main mg-main--wash'; html = viewOrder(state.orders.find((o) => o.order_number === r.id), now); }
     }
     $main.innerHTML = html;
@@ -610,10 +856,10 @@
     // Nav state
     const attnCount = state.screen === 'app' ? attentionItems(now).length : 0;
     document.querySelectorAll('[data-attn-badge]').forEach((b) => { b.hidden = !attnCount; b.innerHTML = `${attnCount}<span class="sr-only"> need attention</span>`; });
-    const navRoute = r.name === 'order' ? 'orders' : r.name;
+    const navRoute = r.name === 'order' ? 'orders' : r.name === 'customer' ? 'customers' : r.name;
     document.querySelectorAll('[data-route]').forEach((a) => { if (a.dataset.route === navRoute) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
     document.title = state.screen !== 'app' ? 'Magnella Team'
-      : `${attnCount ? '(' + attnCount + ') ' : ''}${{ overview: 'Overview', orders: 'Orders', waitlist: 'Waitlist', order: 'Order' }[r.name]} · Magnella Team`;
+      : `${attnCount ? '(' + attnCount + ') ' : ''}${{ overview: 'Overview', orders: 'Orders', waitlist: 'Waitlist', order: 'Order', customers: 'Customers', customer: 'Customer', guides: 'Guides', feedback: 'Feedback' }[r.name]} · Magnella Team`;
 
     const routeKey = state.screen + ':' + location.hash;
     if (keep && !opts.moveFocus) {
@@ -653,12 +899,23 @@
     if (a === 'retry') { state.screen = 'loading'; render(); load(); }
     if (a === 'sign-out') signOut();
     if (a === 'resend') sendLink(true);
+    if (a === 'slide') {
+      const label = t.getAttribute('aria-label');
+      state.slideAt[t.dataset.order] = Number(t.dataset.value) || 0;
+      render();
+      // Keep keyboard focus on the pager (render replaces the buttons).
+      const btns = Array.from(document.querySelectorAll('[data-action="slide"]'));
+      const same = btns.find((b) => b.getAttribute('aria-label') === label && !b.disabled) || btns.find((b) => !b.disabled);
+      if (same) same.focus({ preventScroll: true });
+    }
     if (a === 'change-email') { state.screen = 'signin'; state.signin.error = ''; state.signin.feedback = ''; render({ moveFocus: true }); }
   });
   document.addEventListener('input', (e) => {
     const f = e.target.dataset && e.target.dataset.filter;
     if (f === 'q') { state.filters.q = e.target.value; renderResults('orders'); }
     if (f === 'waitlist') { state.waitlistQ = e.target.value; state.waitlistShown = CONFIG.WAITLIST_PAGE; renderResults('waitlist'); }
+    if (f === 'customers') { state.customersQ = e.target.value; render(); }
+    if (f === 'guides') { state.guidesQ = e.target.value; render(); }
     if (e.target.id === 'si-email' && state.signin.error) { state.signin.error = ''; state.signin.email = e.target.value; render(); }
   });
   document.addEventListener('change', (e) => {
