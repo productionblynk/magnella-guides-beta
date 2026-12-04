@@ -370,7 +370,7 @@
     }
     const table = `<div class="mg-table-wrap mg-only-desktop"><table class="mg-table">
       <thead><tr><th scope="col">Customer</th><th scope="col">Product</th><th scope="col">Bought</th><th scope="col">Status</th><th scope="col">Time to deliver</th><th scope="col">Guide email</th></tr></thead>
-      <tbody>${rows.map((o) => `<tr>
+      <tbody>${rows.map((o) => `<tr class="mg-rowlink" data-href="${orderHref(o)}">
         <td><a class="mg-name" href="${orderHref(o)}">${esc(o.name)}</a><span class="mg-sub">${esc(o.email)}</span></td>
         <td>${product(o.product)}</td>
         <td class="mg-nowrap">${fmtWhen(o.paid_at, now)}</td>
@@ -692,7 +692,7 @@
       ${!rows.length ? `<p class="mg-small">${all.length ? 'No one matches that search.' : 'No customers yet.'}</p>` : `
       <div class="mg-table-wrap mg-only-desktop"><table class="mg-table">
         <thead><tr><th scope="col">Customer</th><th scope="col">Orders</th><th scope="col">Latest</th><th scope="col">Status</th><th scope="col">Reactions</th></tr></thead>
-        <tbody>${rows.map((c) => `<tr>
+        <tbody>${rows.map((c) => `<tr class="mg-rowlink" data-href="${customerHref(c)}">
           <td><a class="mg-name" href="${customerHref(c)}">${esc(c.name)}</a><span class="mg-sub">${esc(c.email)}</span></td>
           <td>${c.orders.length}</td>
           <td class="mg-nowrap">${product(c.latest.product)} · ${fmtWhen(c.latest.paid_at, now)}</td>
@@ -992,6 +992,9 @@
 
   // ── Events ────────────────────────────────────────────────────────────
   document.addEventListener('click', (e) => {
+    // Whole table row opens the order/customer (the name stays a real link for keyboard users).
+    const row = e.target.closest('tr[data-href]');
+    if (row && !e.target.closest('a, button') && !String(window.getSelection && window.getSelection()).trim()) { location.hash = row.dataset.href.slice(1); return; }
     const t = e.target.closest('[data-action]');
     if (!t) return;
     const a = t.dataset.action;
