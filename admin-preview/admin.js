@@ -35,6 +35,7 @@
     download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
     heart: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>',
     dot: '<circle cx="12" cy="12" r="3"/>',
+    expand: '<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>',
   };
   const ico = (name) => `<svg class="mg-ico" viewBox="0 0 24 24" aria-hidden="true">${P[name]}</svg>`;
 
@@ -61,6 +62,8 @@
     filters: { q: '', status: 'all', product: 'all', range: 'all' }, // 'all' so earlier days aren't hidden
     slideAt: {},                // order_number -> slide index in the guide viewer
     customersQ: '', guidesQ: '',
+    viewMode: 'preview',        // guide on the order page: 'preview' (real page) | 'text'
+    previewFailed: {},          // order_number -> true when the real page wouldn't load
     waitlistQ: '', waitlistShown: CONFIG.WAITLIST_PAGE,
     signin: { email: '', error: '', expired: false, cooldown: 0, feedback: '' },
     demo: null,
@@ -518,7 +521,26 @@
     if (qs.length) pages.push({ kind: 'reflect', qs });
     return { pages, n };
   }
+  // Preview (the real guide page, read-only) or Text (plain slide reader).
   function guideViewer(o) {
+    const n = first(o.name);
+    const failed = !!state.previewFailed[o.order_number];
+    const mode = failed || !o.guide.url ? 'text' : state.viewMode;
+    const seg = o.guide.url ? `<div class="mg-seg mg-seg--sm" role="group" aria-label="How to view the guide">
+        <button type="button" data-action="viewmode" data-value="preview" aria-pressed="${mode === 'preview'}">Preview</button>
+        <button type="button" data-action="viewmode" data-value="text" aria-pressed="${mode === 'text'}">Text</button>
+      </div>` : '';
+    const body = mode === 'preview'
+      ? `<div class="mg-phone mg-phone--live" data-live-guide="${esc(o.order_number)}">
+          <div class="mg-spin" role="status"><span class="mg-spin__wheel" aria-hidden="true"></span><span class="mg-small">Opening ${esc(n)}’s guide…</span></div>
+        </div>
+        <button type="button" class="mg-btn mg-btn--secondary" data-action="expand" data-order="${esc(o.order_number)}">${ico('expand')}Expand</button>
+        <p class="mg-small" style="text-align:center">Exactly what ${esc(n)} sees, hearts and answers included. Swipe or use the arrows inside. Read-only: nothing you tap here changes ${esc(n)}’s guide.</p>`
+      : `${failed ? '<p class="mg-notice" style="margin:0">The preview didn’t load, so here’s the text version.</p>' : ''}${textViewer(o)}`;
+    return `<section class="mg-card mg-preview" aria-label="${esc(n)}’s guide">${seg}${body}</section>`;
+  }
+
+  function textViewer(o) {
     const { pages, n } = guidePages(o);
     const total = pages.length;
     const i = Math.min(Math.max(state.slideAt[o.order_number] || 0, 0), total - 1);
@@ -544,7 +566,7 @@
             <p class="mg-slide__answer">${answers[k + 1] ? '“' + esc(answers[k + 1]) + '”' : '<em>No answer yet</em>'}</p></div>`).join('')}
         </div>`;
     }
-    return `<section class="mg-card mg-preview" aria-label="${esc(n)}’s guide">
+    return `
       <div class="mg-phone${p.kind === 'cover' ? '' : ' mg-phone--slide'}">
         ${inner}
         <span class="mg-phone__foot">Magnella · Slide ${i + 1} of ${total}</span>
@@ -554,8 +576,88 @@
         <span class="mg-small" aria-live="polite">${i + 1} / ${total}</span>
         <button type="button" class="mg-pager__btn" data-action="slide" data-order="${esc(o.order_number)}" data-value="${i + 1}"${i === total - 1 ? ' disabled' : ''} aria-label="Next slide">${ico('chevR')}</button>
       </div>
-      <p class="mg-small" style="text-align:center">Exactly what ${esc(n)} reads, hearts included. Read-only, so nothing here changes their guide.</p>
-    </section>`;
+      <p class="mg-small" style="text-align:center">The words of ${esc(n)}’s guide, slide by slide. A heart marks the slides ${esc(n)} saved.</p>`;
+  }
+
+  // ── Live guide preview (iframe) ───────────────────────────────────────
+  // The guide page is fetched (same site as this dashboard) and shown in a
+  // sandboxed frame: scripts run so slides and saved hearts/answers work, but
+  // the frame can't touch this page, and saving is switched off so nothing
+  // Brooke taps changes the customer's guide.
+  const GUIDE_W = 390, GUIDE_H = 844;      // a typical phone screen
+  const guideHtml = new Map();             // url -> Promise<string>
+  function fetchGuide(url) {
+    if (!guideHtml.has(url)) {
+      guideHtml.set(url, fetch(url, { cache: 'no-cache' }).then((r) => { if (!r.ok) throw new Error('guide ' + r.status); return r.text(); })
+        .catch((e) => { guideHtml.delete(url); throw e; }));
+    }
+    return guideHtml.get(url);
+  }
+  function previewDoc(html, url) {
+    const lock = `<base href="${esc(url)}"><script>(function(){var f=window.fetch;window.fetch=function(u){try{if(String(u).indexOf('save-feedback')!==-1){return Promise.resolve(new Response('{"ok":true}',{status:200,headers:{'Content-Type':'application/json'}}));}}catch(e){}return f.apply(this,arguments);};})();<\/script>`
+      + '<style>.heart-btn,.reflect-input{pointer-events:none!important}.reflect-input{caret-color:transparent}</style>';
+    return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => m + lock) : lock + html;
+  }
+  function makeGuideFrame(o, w, h) {
+    const f = document.createElement('iframe');
+    f.className = 'mg-guideframe';
+    f.setAttribute('sandbox', 'allow-scripts');
+    f.setAttribute('title', `${first(o.name)}’s guide (preview, read-only)`);
+    f.setAttribute('referrerpolicy', 'no-referrer');
+    f.style.width = w + 'px';
+    f.style.height = h + 'px';
+    return f;
+  }
+  function mountPreviews() {
+    document.querySelectorAll('[data-live-guide]').forEach((box) => {
+      const o = state.orders.find((x) => x.order_number === box.dataset.liveGuide);
+      if (!o || !o.guide || !o.guide.url) return;
+      const scale = box.clientWidth / GUIDE_W;
+      const f = makeGuideFrame(o, GUIDE_W, Math.round(box.clientHeight / scale));
+      f.style.transform = `scale(${scale})`;
+      f.style.visibility = 'hidden';
+      f.addEventListener('load', () => { f.style.visibility = ''; const s = box.querySelector('.mg-spin'); if (s) s.remove(); });
+      fetchGuide(o.guide.url).then((html) => {
+        if (!box.isConnected) return;
+        f.srcdoc = previewDoc(html, o.guide.url);
+        box.appendChild(f);
+      }).catch(() => { state.previewFailed[o.order_number] = true; render(); });
+    });
+  }
+
+  // Expand: a big phone on desktop, the whole screen on a phone.
+  function openExpanded(o) {
+    let dlg = document.getElementById('mg-guide-dialog');
+    if (!dlg) {
+      dlg = document.createElement('dialog');
+      dlg.id = 'mg-guide-dialog';
+      dlg.className = 'mg-dialog';
+      dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+      dlg.addEventListener('close', () => { dlg.innerHTML = ''; });
+      document.body.appendChild(dlg);
+    }
+    const phone = window.innerWidth <= 720;
+    const barH = 56;
+    const availH = window.innerHeight - (phone ? 0 : 48) - barH;
+    const availW = window.innerWidth - (phone ? 0 : 48);
+    const scale = phone ? 1 : Math.min(1, availH / GUIDE_H, availW / GUIDE_W);
+    const w = phone ? window.innerWidth : GUIDE_W;
+    const h = phone ? availH : GUIDE_H;
+    dlg.innerHTML = `<div class="mg-dialog__bar"><span class="mg-dialog__title">${esc(first(o.name))}’s guide · ${product(o.product)}</span>
+        <button type="button" class="mg-btn mg-btn--secondary mg-dialog__close" data-dialog-close>Close</button></div>
+      <div class="mg-dialog__stage${phone ? '' : ' mg-dialog__stage--phone'}" style="width:${Math.round(w * scale)}px;height:${Math.round(h * scale)}px">
+        <div class="mg-spin" role="status"><span class="mg-spin__wheel" aria-hidden="true"></span><span class="mg-small">Opening ${esc(first(o.name))}’s guide…</span></div>
+      </div>`;
+    dlg.querySelector('[data-dialog-close]').addEventListener('click', () => dlg.close());
+    const stage = dlg.querySelector('.mg-dialog__stage');
+    const f = makeGuideFrame(o, w, h);
+    f.style.transform = `scale(${scale})`;
+    f.style.visibility = 'hidden';
+    f.addEventListener('load', () => { f.style.visibility = ''; const s = stage.querySelector('.mg-spin'); if (s) s.remove(); });
+    fetchGuide(o.guide.url).then((html) => { f.srcdoc = previewDoc(html, o.guide.url); stage.appendChild(f); })
+      .catch(() => { stage.innerHTML = '<p class="mg-lede" style="padding:24px;color:#fff">The guide didn’t load. Close this and try the Text view.</p>'; });
+    dlg.showModal();
+    dlg.querySelector('[data-dialog-close]').focus();
   }
 
   // ── Customers ─────────────────────────────────────────────────────────
@@ -852,6 +954,7 @@
       else { $main.className = 'mg-main mg-main--wash'; html = viewOrder(state.orders.find((o) => o.order_number === r.id), now); }
     }
     $main.innerHTML = html;
+    mountPreviews();
 
     // Nav state
     const attnCount = state.screen === 'app' ? attentionItems(now).length : 0;
@@ -899,6 +1002,8 @@
     if (a === 'retry') { state.screen = 'loading'; render(); load(); }
     if (a === 'sign-out') signOut();
     if (a === 'resend') sendLink(true);
+    if (a === 'viewmode') { state.viewMode = t.dataset.value === 'text' ? 'text' : 'preview'; render(); }
+    if (a === 'expand') { const o = state.orders.find((x) => x.order_number === t.dataset.order); if (o && o.guide && o.guide.url) openExpanded(o); }
     if (a === 'slide') {
       const label = t.getAttribute('aria-label');
       state.slideAt[t.dataset.order] = Number(t.dataset.value) || 0;
@@ -1014,7 +1119,13 @@
       const r = await fetchDashboard();
       if (r.status === 401) { stopRefresh(); state.screen = 'signin'; render({ moveFocus: true }); return; }
       if (r.status === 403) { stopRefresh(); state.me = { email: r.email }; state.screen = 'notAllowed'; render({ moveFocus: true }); return; }
+      // On an order page, a background refresh that changed nothing about that
+      // order skips the redraw, so the live guide preview doesn't reload every 30s.
+      const rt = route();
+      const sig = (list) => JSON.stringify((list || []).find((x) => x.order_number === rt.id) || null);
+      const unchanged = opts.silent && state.screen === 'app' && rt.name === 'order' && sig(state.orders) === sig(r.data.orders);
       state.me = r.data.me; state.orders = r.data.orders || []; state.waitlist = r.data.waitlist || [];
+      if (unchanged) { state.loadedAt = new Date(); state.refreshFailedAt = null; return; }
       state.loadedAt = new Date(); state.refreshFailedAt = null;
       state.screen = 'app';
       render();
