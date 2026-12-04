@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive">
 <title>Magnella — Request your guide</title>
 <meta name="description" content="A personalized Magnella guide, delivered to your inbox.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -318,6 +319,13 @@
     <p style="margin-top:16px; font-size:13px;">Check your spam folder if you don't see it. The email will come from <strong>hello@magnella.com</strong>.</p>
   </div>
 
+  <!-- Pre-launch lock (2026-12-04): shown instead of the form when PRELAUNCH
+       is on and the visitor didn't come from the private preview link. -->
+  <div class="card" id="comingCard" hidden style="text-align:center">
+    <h1>Coming soon</h1>
+    <p class="lede" style="margin-bottom:0">Magnella guides open for orders soon. Join the waitlist at <a href="https://magnella.com">magnella.com</a> and we'll let you know the moment they do.</p>
+  </div>
+
   <p class="foot">
     Beta — early access. Replies to the delivery email aren't monitored yet.
   </p>
@@ -327,6 +335,22 @@
 (() => {
   const SUPABASE_URL = 'https://qfgvzullaukybsdsmguf.supabase.co';
   const SUPABASE_ANON_KEY = 'sb_publishable_-SYiHM0OBWVUcbSwVo4yhg_116Ixk9z';
+
+  // ── Pre-launch lock (2026-12-04) ──────────────────────────────────────
+  // While true, the form only shows for visitors with ?preview=<code> in the
+  // link. The checkout function checks the code itself (MAGNELLA_PRELAUNCH_CODE
+  // secret), so this is only the friendly front door. On launch day: set this
+  // to false, rebuild, push, and unset the secret.
+  const PRELAUNCH = true;
+  let PREVIEW_CODE = new URLSearchParams(window.location.search).get('preview') || '';
+  try {
+    if (PREVIEW_CODE) sessionStorage.setItem('mg_preview', PREVIEW_CODE);
+    else PREVIEW_CODE = sessionStorage.getItem('mg_preview') || '';
+  } catch (_) {}
+  if (PRELAUNCH && !PREVIEW_CODE) {
+    document.getElementById('formCard').hidden = true;
+    document.getElementById('comingCard').hidden = false;
+  }
 
   const form = document.getElementById('intakeForm');
   const formCard = document.getElementById('formCard');
@@ -447,6 +471,7 @@
       birth_country: (data.get('birth_country') || '').trim(),
       roles: roles.slice(0, 3),
     };
+    if (PREVIEW_CODE) payload.preview_code = PREVIEW_CODE;
 
     // Birth time: HH:MM from the time input → HH:MM:SS for Postgres time type.
     // If unknown-time is checked OR the field is empty, send null.
