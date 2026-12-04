@@ -469,3 +469,26 @@ a.mg-stat:hover { border-color: var(--gold-line); background: #FFFDF8; }
 .mg-bars li { display: grid; grid-template-columns: 64px 1fr 28px; gap: 10px; align-items: center; }
 .mg-bars__bar { height: 8px; border-radius: 99px; background: #EFEDE6; overflow: hidden; }
 .mg-bars__bar span { display: block; height: 100%; background: var(--gold); border-radius: 99px; }
+
+/* ── Live guide preview + expand (2026-12-03) ── */
+.mg-seg--sm button { min-height: 36px; padding: 0 16px; font-size: 14px; }
+.mg-phone--live { position: relative; padding: 0; background: var(--bg); display: block; height: 560px; }
+.mg-guideframe { position: absolute; top: 0; left: 0; border: 0; transform-origin: 0 0; background: var(--bg); }
+.mg-spin { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; text-align: center; padding: 20px; }
+.mg-spin__wheel { width: 34px; height: 34px; border-radius: 50%; border: 3px solid var(--gold-wash); border-top-color: var(--gold); animation: mg-spin 0.9s linear infinite; }
+@keyframes mg-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .mg-spin__wheel { animation-duration: 2.4s; } }
+.mg-preview .mg-btn .mg-ico { width: 18px; height: 18px; }
+.mg-dialog { padding: 0; border: 0; background: transparent; max-width: none; max-height: none; overflow: visible; }
+.mg-dialog::backdrop { background: rgba(17, 24, 48, 0.72); }
+.mg-dialog[open] { display: grid; justify-items: center; gap: 12px; margin: auto; }
+.mg-dialog__bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; min-width: 300px; height: 44px; color: #fff; }
+.mg-dialog__title { font: 600 20px/1.2 var(--serif); color: #fff; }
+.mg-dialog__close { background: #fff; }
+.mg-dialog__stage { position: relative; overflow: hidden; background: var(--bg); }
+.mg-dialog__stage--phone { border-radius: 30px; box-shadow: 0 0 0 9px var(--ink), 0 30px 80px rgba(0,0,0,0.45); }
+.mg-dialog__stage .mg-spin .mg-small { color: var(--muted); }
+@media (max-width: 720px) {
+  .mg-dialog[open] { margin: 0; width: 100vw; height: 100dvh; gap: 0; background: var(--bg); align-content: start; }
+  .mg-dialog__bar { height: 56px; padding: 0 12px; background: var(--ink); }
+}
