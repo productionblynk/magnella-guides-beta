@@ -89,6 +89,7 @@
   const fmtLongDay = (v) => toDate(v).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
   const fmtWhen = (v, now) => (isToday(v, now) ? fmtTime(v) : `${fmtDay(v)}, ${fmtTime(v)}`);
   const fmtDob = (v) => (v ? new Date(v + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '—');
+  const fmtUsd = (usd) => usd.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const fmtMoney = (cents) => (cents / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: cents % 100 ? 2 : 0 });
   const emailOf = (o, type) => (o.emails || []).filter((e) => e.type === type).sort((a, b) => toDate(b.sent_at) - toDate(a.sent_at))[0] || null;
   // Guide slide bodies are generator HTML. Rebuild them from text only:
@@ -159,7 +160,12 @@
     const delivered = state.orders.filter((o) => o.guide && o.guide.delivered_at && toDate(o.guide.delivered_at) >= from);
     const avg = delivered.length ? Math.round(delivered.reduce((t, o) => t + mins(o.paid_at, o.guide.delivered_at), 0) / delivered.length) : null;
     const byProduct = (p) => paid.filter((o) => o.product === p).length;
+    const costed = paid.filter((o) => o.cost && typeof o.cost.usd === 'number');
+    const costTotal = costed.reduce((t, o) => t + o.cost.usd, 0);
     return {
+      cost: costed.length ? fmtUsd(costTotal) : null,
+      costAvg: costed.length ? fmtUsd(costTotal / costed.length) : null,
+      costCount: costed.length,
       orders: paid.length,
       split: `${byProduct('lift-light')} Lift · ${byProduct('launch-light')} Launch`,
       revenue: amounts.length ? fmtMoney(amounts.reduce((a, b) => a + b, 0)) : null,
@@ -282,6 +288,7 @@
         <div class="mg-stat"><span class="mg-stat__label">Orders</span><span class="mg-stat__num">${st.orders}</span><span class="mg-stat__note mg-only-desktop">${esc(st.split)}</span></div>
         <div class="mg-stat"><span class="mg-stat__label">Revenue</span><span class="mg-stat__num">${st.revenue ? esc(st.revenue) : '—'}</span><span class="mg-stat__note">${st.revenue ? (st.revenuePartial ? 'Some orders don’t have an amount yet' : '&nbsp;') : 'Appears once we save amounts'}</span></div>
         <div class="mg-stat"><span class="mg-stat__label">Guides delivered</span><span class="mg-stat__num">${st.delivered}</span><span class="mg-stat__note mg-only-desktop">${st.avg != null ? `Usually ${st.avg} min` : '&nbsp;'}</span></div>
+        <div class="mg-stat"><span class="mg-stat__label">Cost to make guides</span><span class="mg-stat__num">${st.cost ? esc(st.cost) : '—'}</span><span class="mg-stat__note">${st.cost ? `About ${esc(st.costAvg)} per guide` : 'Tracked from Dec 3 on'}</span></div>
         <div class="mg-stat mg-stat--gold"><span class="mg-stat__label">Being written now</span><span class="mg-stat__num">${prog.length}</span><span class="mg-stat__note mg-only-desktop">${prog.some((o) => statusOf(o, now) === S.slow) ? 'One is slow' : prog.length ? 'On track' : '&nbsp;'}</span></div>
         <a class="mg-stat mg-stat--attn" href="#attention"><span class="mg-stat__label">${ico('alert')}Needs attention</span><span class="mg-stat__num">${attn.length}</span><span class="mg-stat__note mg-only-desktop">${attn.length ? 'See below' : 'All clear'}</span></a>
       </section>
@@ -434,6 +441,7 @@
     const metaBits = [esc(o.email), `Bought ${esc(fmtLongDay(o.paid_at))} at ${fmtTime(o.paid_at)}`];
     if (o.guide && o.guide.delivered_at) metaBits.push(`Guide ready in ${mins(o.paid_at, o.guide.delivered_at)} minutes`);
     if (typeof o.amount_cents === 'number') metaBits.push(`Paid ${fmtMoney(o.amount_cents)}`);
+    if (o.cost && typeof o.cost.usd === 'number') metaBits.push(`Cost to make ${fmtUsd(o.cost.usd)}${j.retry_count ? ' (includes the restart)' : ''}`);
 
     const reactions = (r.answers && r.answers.length) || (r.hearts && r.hearts.length)
       ? `${r.answers && r.answers.length ? `<div style="display:grid;gap:14px"><div class="mg-label">Reflection answers</div>${r.answers.slice().sort((a, b) => a.q - b.q).map((a) => `
@@ -502,6 +510,7 @@
               <dt>model</dt><dd>${esc((o.guide && o.guide.model) || j.model || '—')}</dd>
               <dt>quality check</dt><dd>${esc((o.guide && o.guide.quality_check) || '—')}</dd>
               <dt>stripe session</dt><dd>${esc(o.stripe_session_id || '—')}</dd>
+              <dt>claude cost</dt><dd>${o.cost ? `${esc(fmtUsd(o.cost.usd))} · ${esc(o.cost.calls)} calls · in ${esc(o.cost.input_tokens)} · out ${esc(o.cost.output_tokens)} · cache read ${esc(o.cost.cache_read_tokens)} · cache write ${esc(o.cost.cache_write_tokens)}` : 'not tracked (before Dec 3)'}</dd>
               <dt>last error</dt><dd>${esc(j.last_error || '—')}</dd>
               ${(o.emails || []).filter((e) => e.error).map((e) => `<dt>${esc(e.type)} error</dt><dd>${esc(e.error)}</dd>`).join('')}
             </dl></details>` : ''}
