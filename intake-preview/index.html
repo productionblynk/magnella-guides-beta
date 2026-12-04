@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow, noarchive">
-<title>Magnella — Request your guide</title>
+<title>Lift Light — Let's Start With You</title>
 <meta name="description" content="A personalized Magnella guide, delivered to your inbox.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -233,16 +233,58 @@
   .foot a { color: var(--gold); text-decoration: none; }
 
   .required-marker { color: var(--gold); font-weight: 700; }
+
+  /* Brooke's edits 2026-12-04 */
+  .logo { display: block; margin: 16px auto 8px; text-align: center; }
+  .logo svg { width: 190px; height: auto; display: inline-block; }
+  .loc-wrap { position: relative; }
+  .loc-list {
+    display: none; position: absolute; top: 100%; left: 0; right: 0; margin-top: 4px;
+    background: #fff; border: 1px solid var(--border); border-radius: 8px;
+    max-height: 240px; overflow-y: auto; z-index: 50;
+    box-shadow: 0 8px 24px -8px rgba(13,20,35,0.18);
+  }
+  .loc-list div { padding: 10px 14px; cursor: pointer; font-size: 14px; border-bottom: 1px solid #f0ead9; }
+  .loc-list div:hover, .loc-list div.active { background: var(--gold-soft); }
+  .why-btn {
+    background: none; border: none; padding: 0; margin-top: 14px;
+    font-family: inherit; font-size: 13px; color: var(--mute); cursor: pointer;
+  }
+  .why-btn .i { color: var(--gold); font-size: 14px; margin-left: 2px; }
+  .why-btn:hover { color: var(--navy); }
+  .why-panel {
+    margin-top: 8px; padding: 12px 14px; border-radius: 8px;
+    background: var(--gold-soft); font-size: 13px; line-height: 1.6; color: var(--ink);
+  }
+  .why-panel a, .agree a { color: var(--navy); font-weight: 600; }
+  .gold-line { border: 0; border-top: 1px solid var(--gold); opacity: 0.6; margin: 20px 0 0; }
+  .agree {
+    display: flex; align-items: flex-start; gap: 10px;
+    margin-top: 20px; font-size: 13px; line-height: 1.5; color: var(--ink); cursor: pointer;
+  }
+  .agree input { width: 16px; height: 16px; margin-top: 2px; accent-color: var(--gold); flex: none; }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <p class="wordmark">Magnella</p>
+  <div class="logo" role="img" aria-label="Lift Light"><svg aria-hidden="true" focusable="false" viewBox="0 0 416 156" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path d="M0 154.623V116.823H4.266V150.681H25.542V154.623H0Z" fill="#0D1423"/>
+<path d="M47.1007 154.623V116.823H51.3667V154.623H47.1007Z" fill="#0D1423"/>
+<path d="M75.9375 154.623V116.823H103.1V120.765H80.2035V134.265H100.669V138.153H80.2035V154.623H75.9375Z" fill="#0D1423"/>
+<path d="M134.703 154.623V120.765H121.959V116.823H151.713V120.765H138.969V154.623H134.703Z" fill="#0D1423"/>
+<path d="M202.658 154.623V116.823H206.924V150.681H228.2V154.623H202.658Z" fill="#0D1423"/>
+<path d="M249.759 154.623V116.823H254.025V154.623H249.759Z" fill="#0D1423"/>
+<path d="M296.146 155.271C284.266 155.271 276.922 146.631 276.922 135.831V135.723C276.922 125.355 284.536 116.175 295.876 116.175C302.248 116.175 306.19 118.011 309.97 121.197L307.216 124.437C304.354 121.899 301.006 120.117 295.714 120.117C287.344 120.117 281.35 127.191 281.35 135.615V135.723C281.35 144.741 287.128 151.437 296.308 151.437C300.628 151.437 304.624 149.763 307.216 147.657V138.261H295.714V134.427H311.32V149.493C307.81 152.679 302.572 155.271 296.146 155.271Z" fill="#0D1423"/>
+<path d="M334.441 154.623V116.823H338.707V133.617H360.523V116.823H364.789V154.623H360.523V137.613H338.707V154.623H334.441Z" fill="#0D1423"/>
+<path d="M398.797 154.623V120.765H386.053V116.823H415.807V120.765H403.063V154.623H398.797Z" fill="#0D1423"/>
+<path d="M209.336 0.0292969C209.385 -0.0935798 209.416 0.208495 209.441 0.881836C209.442 0.902551 209.447 0.924889 209.447 0.946289C209.544 3.89948 209.725 8.31277 210.027 13.5234C210.59 23.2398 210.223 24.312 210.69 37.4385C210.747 39.0492 210.807 40.5821 210.865 42.0586C218.306 36.4265 224.29 31.831 234.47 24.6592C235.76 23.7501 236.945 22.9045 238.047 22.1045L239.072 23.4229C239.058 23.4348 239.043 23.4461 239.028 23.458L239.031 23.4609C239.023 23.4666 239.013 23.4699 239.005 23.4756C230.739 30.3522 227.256 34.0256 215.384 43.5947C219.125 43.7366 220.207 44.1147 224.919 44.625C231.013 45.362 235.954 44.923 243.353 46.3096C250.723 47.7887 251.722 48.5007 260.072 50.4639C268.427 52.4806 276.434 55.6471 280.079 56.792C283.73 57.9449 283.88 58.6746 288.927 60.6387C293.962 62.6463 296.907 64.136 301.041 66.4512C305.241 68.6639 317.712 76.1064 322.182 78.9375C326.739 81.6418 331.341 85.587 334.126 87.8965C334.997 88.6138 335.666 89.2024 336.168 89.6631C336.38 89.8579 336.457 89.9731 336.432 90.0059C336.398 90.0453 336.206 89.9576 335.913 89.7334C334.488 88.6413 332.319 87.0553 329.658 85.3301C324.673 82.1598 324.396 81.4246 317.6 77.2588C310.746 73.1927 306.436 71.1127 298.173 66.7295C289.809 62.5054 287.523 62.3875 275.324 57.3779C262.966 52.704 261.29 53.3083 248.474 50.6602C236.881 48.3212 222.309 46.6235 213.743 46.3467C225.891 56.9481 230.111 59.7688 239.497 67.1953L237.657 69.5537C235.085 67.781 232.141 65.7183 228.578 63.1611C223.216 59.3119 217.469 55.0951 211.765 50.8828C211.33 64.9552 210.847 78.2347 210.701 86.209C210.69 86.8449 210.678 87.4918 210.666 88.1484C210.694 89.174 210.718 90.158 210.745 91.0928H210.613C210.613 91.1128 210.614 91.1342 210.613 91.1543H208.006C208.005 91.1342 208.004 91.1129 208.003 91.0928H207.874C207.892 89.7904 207.902 88.582 207.912 87.4863C207.63 76.6587 207.304 63.8113 207.086 50.3203C198.982 56.1428 190.003 62.7549 180.877 69.4365L179.216 67.3066C186.437 61.2511 193.758 55.1402 200.787 49.4209C202.004 48.4309 203.258 47.4079 204.543 46.3613C197.732 46.5293 189.742 47.0606 181.475 48.0527C170.311 49.3343 156.804 52.6279 144.974 56.2852C133.056 59.733 116.945 66.8533 109.794 70.7168C102.609 74.5071 100.88 75.5173 94.4102 79.9131C90.7041 82.4619 85.6381 86.0185 81.3643 89.0596C79.2168 90.5927 79.565 90.075 81.6016 88.3623C84.5877 85.8658 87.222 84.0566 88.7208 82.7051C91.7278 80.0174 93.0425 78.8857 97.4512 76.3682C101.873 73.8824 103.633 72.1713 106.237 70.7578C108.893 69.4441 108.82 69.4063 122.274 62.7041C135.866 56.2436 143.832 53.8552 149.254 52.1133C154.692 50.3637 166.338 47.7817 175.504 46.2832C182.278 45.0004 194.402 43.944 203.337 43.6484C196.058 37.4418 188.23 30.769 181.211 24.7793C180.665 24.3888 180.099 23.9824 179.512 23.5635L179.617 23.4229C179.604 23.4113 179.59 23.3992 179.576 23.3877L180.546 22.1426C180.56 22.1533 180.576 22.1641 180.59 22.1748L180.701 22.0371C181.711 22.8628 182.787 23.7404 183.933 24.6738C188.848 28.341 193.165 31.5614 196.36 33.9609C201.542 37.8514 204.831 40.317 208.032 42.6738C208.129 38.8821 208.194 34.9808 208.267 29.0273C208.357 21.6172 208.648 11.4125 209.099 2.79785C209.143 1.96041 209.186 1.32138 209.225 0.867188C209.226 0.808894 209.226 0.750883 209.228 0.694336C209.237 0.22293 209.277 0.00296713 209.318 0C209.326 0.000596108 209.328 0.0129445 209.336 0.0292969Z" fill="#DAAC55"/>
+<path d="M210.686 37.4742C211.435 37.2694 211.373 38.1177 212.321 38.189C213.296 38.3022 213.822 38.7096 214.334 39.399C214.935 40.0489 216.24 41.9799 216.821 42.7037C217.518 43.413 217.137 44.6109 217.017 45.1646C216.986 45.3474 216.927 45.4883 216.865 45.5953C216.84 45.6383 216.786 45.6579 216.733 45.6597V45.6773C216.868 45.6198 217 45.7479 217.067 46.0347C217.205 46.677 216.982 47.1688 217.193 47.567C217.601 48.3761 217.692 48.8464 216.95 49.4859C216.209 50.0747 216.586 50.8748 216.136 51.2466C215.629 51.5368 215.568 51.4323 213.355 53.0338C212.085 53.8277 210.899 54.081 209.986 54.1646C209.191 54.2331 208.567 54.1733 208.056 54.1002C206.902 53.9821 204.959 52.6152 203.723 51.3756C202.446 50.3631 201.331 47.3839 201.32 45.6627C201.301 45.444 201.287 45.2485 201.27 45.0767C201.183 43.5525 201.763 43.6061 202.413 42.6568C203.091 41.793 202.449 40.2604 203.696 39.2525C204.961 38.3668 205.501 38.8253 206.863 38.025C207.936 37.4504 209.193 37.5197 209.986 37.5386C210.265 37.5419 210.5 37.5323 210.686 37.4742Z" fill="#5D7ACB"/>
+</svg></div>
   <p class="tagline">Grow into who you already are</p>
 
   <div class="card" id="formCard">
-    <h1>Request your guide</h1>
-    <p class="lede">Tell us a little about yourself. Your personalized Magnella guide arrives in your inbox in a few minutes.</p>
+    <h1>Let's Start With You</h1>
+    <p class="lede">Share a few details and your Lift Light will be on its way.</p>
 
     <form id="intakeForm" novalidate>
 
@@ -269,7 +311,7 @@
         </label>
       </div>
 
-      <label for="legal_name">Your full name<span class="required-marker">*</span></label>
+      <label for="legal_name">Your name<span class="required-marker">*</span></label>
       <input type="text" id="legal_name" name="legal_name" placeholder="Jane Howell" required autocomplete="name">
 
       <label for="email">Email<span class="required-marker">*</span></label>
@@ -289,25 +331,31 @@
         </div>
       </div>
 
-      <div class="row">
-        <div>
-          <label for="birth_city">Birth city<span class="required-marker">*</span></label>
-          <input type="text" id="birth_city" name="birth_city" placeholder="Austin" required autocomplete="address-level2">
-        </div>
-        <div>
-          <label for="birth_country">Country<span class="required-marker">*</span></label>
-          <input type="text" id="birth_country" name="birth_country" placeholder="USA" required value="USA" autocomplete="country-name">
-        </div>
+      <!-- Birth location (2026-12-04): one field with place suggestions
+           (Photon / OpenStreetMap). Picking a suggestion fills the hidden
+           city + country fields the checkout function expects. -->
+      <div class="loc-wrap">
+        <label for="birth_place">Birth location<span class="required-marker">*</span></label>
+        <input type="text" id="birth_place" placeholder="Start typing your birth city" required autocomplete="off"
+               role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="locList">
+        <div class="loc-list" id="locList" role="listbox"></div>
+        <input type="hidden" id="birth_city" name="birth_city">
+        <input type="hidden" id="birth_country" name="birth_country">
       </div>
 
-      <!-- Roles — always visible. Lift Light uses them; Launch Light ignores. Max 3 per Brooke's 10/08 call. -->
-      <div id="rolesSection" style="margin-top:20px; padding-top:20px; border-top:1px solid var(--border);">
-        <label>Recent roles <span style="text-transform:none; letter-spacing:0; font-weight:400; color:var(--mute); font-size:11px;">(up to 3; used by Lift Light to sharpen the guide — optional)</span></label>
-        <div id="rolesList"></div>
-        <button type="button" id="addRoleBtn" style="margin-top:8px; background:none; border:1px dashed var(--border); color:var(--mute); padding:8px 14px; border-radius:8px; font-family:inherit; font-size:13px; cursor:pointer; width:100%;">+ Add a role</button>
+      <button type="button" class="why-btn" id="whyBtn" aria-expanded="false" aria-controls="whyPanel">Why we ask for birth details <span class="i" aria-hidden="true">ⓘ</span></button>
+      <div class="why-panel" id="whyPanel" hidden>
+        Your birth date, time and place map your unique blueprint. It's what makes your guide yours and no one else's. We use your details only to create and deliver your guide, and we don't sell your personal information. <a href="https://magnella.com/faq" target="_blank" rel="noopener">More in our FAQ →</a>
       </div>
 
-      <button type="submit" id="submitBtn">Send me my guide →</button>
+      <hr class="gold-line">
+
+      <label class="agree" for="agree_terms">
+        <input type="checkbox" id="agree_terms">
+        <span>I agree to the <a href="https://magnella.com/terms" target="_blank" rel="noopener">Terms of Service</a> and <a href="https://magnella.com/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span>
+      </label>
+
+      <button type="submit" id="submitBtn">Proceed to Checkout</button>
       <div class="msg error" id="errMsg"></div>
     </form>
   </div>
@@ -315,7 +363,7 @@
   <div class="card success-screen" id="successCard">
     <div class="check">✦</div>
     <h2>You're in</h2>
-    <p>We're building your guide now. It'll land in your inbox in the next <strong>5–7 minutes</strong>.</p>
+    <p>We're building your guide now. It'll land in your inbox <strong>within an hour</strong>.</p>
     <p style="margin-top:16px; font-size:13px;">Check your spam folder if you don't see it. The email will come from <strong>hello@magnella.com</strong>.</p>
   </div>
 
@@ -406,28 +454,95 @@
     }
   }
 
-  // Roles builder (max 3). Each entry = title + industry inputs.
-  const rolesList = document.getElementById('rolesList');
-  const addRoleBtn = document.getElementById('addRoleBtn');
-  function addRoleRow() {
-    if (rolesList.children.length >= 3) return;
-    const row = document.createElement('div');
-    row.style.cssText = 'display:grid; grid-template-columns:1fr 1fr auto; gap:6px; margin-top:8px; align-items:center;';
-    row.innerHTML = `
-      <input type="text" placeholder="Role title (e.g. Director of Engineering)" class="role-title" style="padding:9px 12px; font-size:14px;">
-      <input type="text" placeholder="Industry (e.g. Fintech)" class="role-industry" style="padding:9px 12px; font-size:14px;">
-      <button type="button" aria-label="Remove role" style="background:none; border:none; color:var(--mute); cursor:pointer; font-size:18px; padding:4px 8px;">×</button>
-    `;
-    row.querySelector('button').addEventListener('click', () => {
-      row.remove();
-      addRoleBtn.style.display = rolesList.children.length < 3 ? 'block' : 'none';
-    });
-    rolesList.appendChild(row);
-    if (rolesList.children.length >= 3) addRoleBtn.style.display = 'none';
+  // ── Birth location finder (2026-12-04) ────────────────────────────────
+  // Photon (photon.komoot.io): free OpenStreetMap geocoder, no key. Picking a
+  // suggestion fills hidden birth_city ("City, State") + birth_country.
+  const placeInput = document.getElementById('birth_place');
+  const cityField = document.getElementById('birth_city');
+  const countryField = document.getElementById('birth_country');
+  const locList = document.getElementById('locList');
+  const PLACE_TYPES = new Set(['city', 'town', 'village', 'municipality', 'suburb', 'hamlet',
+    'county', 'district', 'region', 'locality', 'neighbourhood', 'administrative']);
+  let locTimer, locSeq = 0, locActive = -1, locPicked = '';
+
+  function hideLoc() {
+    locList.style.display = 'none'; locList.innerHTML = ''; locActive = -1;
+    placeInput.setAttribute('aria-expanded', 'false');
   }
-  addRoleBtn.addEventListener('click', addRoleRow);
-  // Start with one row visible so people see the pattern.
-  addRoleRow();
+  function pickLoc(o) {
+    placeInput.value = o.line;
+    cityField.value = o.city;
+    countryField.value = o.country;
+    locPicked = o.line;
+    hideLoc();
+  }
+  function showLoc(features) {
+    locList.innerHTML = '';
+    const seen = new Set();
+    for (const f of features) {
+      const p = f.properties || {};
+      if (!PLACE_TYPES.has(p.osm_value || '')) continue;
+      const name = p.name || p.city || '';
+      const state = p.state || p.county || '';
+      const country = p.country || '';
+      if (!name || !country) continue;
+      const line = [name, state, country].filter(Boolean).join(', ');
+      if (seen.has(line)) continue;
+      seen.add(line);
+      const o = { line, city: state ? `${name}, ${state}` : name, country };
+      const row = document.createElement('div');
+      row.setAttribute('role', 'option');
+      row.textContent = line;
+      // mousedown fires before the input's blur, so the pick registers.
+      row.addEventListener('mousedown', (ev) => { ev.preventDefault(); pickLoc(o); });
+      row._loc = o;
+      locList.appendChild(row);
+    }
+    const any = locList.children.length > 0;
+    locList.style.display = any ? 'block' : 'none';
+    placeInput.setAttribute('aria-expanded', any ? 'true' : 'false');
+  }
+  async function searchLoc(q) {
+    const seq = ++locSeq;
+    try {
+      const res = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lang=en&limit=8`);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (seq === locSeq) showLoc(data.features || []);
+    } catch (_) { /* offline — they can still type "City, Country" */ }
+  }
+  placeInput.addEventListener('input', () => {
+    if (placeInput.value !== locPicked) { cityField.value = ''; countryField.value = ''; locPicked = ''; }
+    const q = placeInput.value.trim();
+    clearTimeout(locTimer);
+    if (q.length < 3) { hideLoc(); return; }
+    locTimer = setTimeout(() => searchLoc(q), 300);
+  });
+  placeInput.addEventListener('blur', () => setTimeout(hideLoc, 150));
+  placeInput.addEventListener('keydown', (ev) => {
+    const rows = [...locList.children];
+    if (ev.key === 'Escape') return hideLoc();
+    if (!rows.length) return;
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      locActive = (locActive + (ev.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
+      rows.forEach((r, i) => r.classList.toggle('active', i === locActive));
+    } else if (ev.key === 'Enter' && locActive >= 0) {
+      ev.preventDefault();
+      pickLoc(rows[locActive]._loc);
+    }
+  });
+
+  // ── "Why we ask for birth details" toggle ─────────────────────────────
+  const whyBtn = document.getElementById('whyBtn');
+  const whyPanel = document.getElementById('whyPanel');
+  whyBtn.addEventListener('click', () => {
+    whyPanel.hidden = !whyPanel.hidden;
+    whyBtn.setAttribute('aria-expanded', String(!whyPanel.hidden));
+  });
+
+  const agreeBox = document.getElementById('agree_terms');
+  agreeBox.addEventListener('change', () => { if (agreeBox.checked) clearError(); });
 
   // Unknown-time toggle disables the time field
   unknownTime.addEventListener('change', () => {
@@ -439,7 +554,7 @@
     errMsg.textContent = msg;
     errMsg.classList.add('show');
     submitBtn.disabled = false;
-    submitBtn.textContent = 'Send me my guide →';
+    submitBtn.textContent = 'Proceed to Checkout';
   }
 
   function clearError() {
@@ -451,17 +566,19 @@
     ev.preventDefault();
     clearError();
 
-    const data = new FormData(form);
-    // Collect roles (Lift Light only; Launch ignores). Skip blank rows.
-    const roles = [];
-    if (data.get('product') === 'lift-light') {
-      rolesList.querySelectorAll('div').forEach((row) => {
-        const title = (row.querySelector('.role-title')?.value || '').trim();
-        const industry = (row.querySelector('.role-industry')?.value || '').trim();
-        if (title && industry) roles.push({ title, industry });
-      });
+    // Typed a place without picking a suggestion: accept "City, Country"
+    // (last part = country). A single word isn't enough to place it.
+    if (!countryField.value) {
+      const parts = placeInput.value.split(',').map((s) => s.trim()).filter(Boolean);
+      if (parts.length >= 2) {
+        countryField.value = parts.pop();
+        cityField.value = parts.join(', ');
+      } else {
+        cityField.value = parts[0] || '';
+      }
     }
 
+    const data = new FormData(form);
     const payload = {
       product: data.get('product'),
       legal_name: (data.get('legal_name') || '').trim(),
@@ -469,7 +586,8 @@
       birth_date: data.get('birth_date'),
       birth_city: (data.get('birth_city') || '').trim(),
       birth_country: (data.get('birth_country') || '').trim(),
-      roles: roles.slice(0, 3),
+      roles: [],
+      terms_accepted: agreeBox.checked,
     };
     if (PREVIEW_CODE) payload.preview_code = PREVIEW_CODE;
 
@@ -487,12 +605,11 @@
     if (!payload.legal_name) return showError('Your name is required.');
     if (!payload.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payload.email)) return showError('Enter a valid email address.');
     if (!payload.birth_date) return showError('Your birth date is required.');
-    if (!payload.birth_city) return showError('Birth city is required.');
-    if (!payload.birth_country) return showError('Birth country is required.');
+    if (!payload.birth_city) return showError('Your birth location is required.');
+    if (!payload.birth_country) return showError('Please pick your birth location from the list as you type.');
+    if (!payload.terms_accepted) return showError('Please agree to the terms to proceed.');
 
     submitBtn.disabled = true;
-    submitBtn.textContent = 'Sending...';
-
     submitBtn.textContent = 'Taking you to checkout...';
 
     try {
