@@ -1326,6 +1326,8 @@
       if (i === 2 && kind === 'attention') o.checkin = { answer: 'not_me', at: at(sinceMidnight + 60) };
       history.push(order(nm, nm.toLowerCase().replace(/\s+/, '.') + '@gmail.com', prod, m, 'delivered', o));
     }
+    // One refunded order (2026-12-04) so the Refunded tag and filter show in the demo.
+    if (history[4]) { const r = history[4]; r.amount_cents = 19900; r.payment_status = 'refunded'; r.refunded_amount_cents = 19900; r.refunded_at = new Date(toDate(r.paid_at).getTime() + 2 * 864e5 > now.getTime() ? now.getTime() - 60000 : toDate(r.paid_at).getTime() + 2 * 864e5).toISOString(); }
 
     let today = [];
     const D = 'delivered';
