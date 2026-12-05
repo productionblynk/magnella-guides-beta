@@ -15,6 +15,8 @@
     WAITLIST_PAGE: 50,
   };
   const PRODUCTS = { 'lift-light': 'Lift Light', 'launch-light': 'Launch Light' };
+  // Follow-up email kinds (email_sends.kind) -> plain names.
+  const MAIL_LABELS = { sequence_e3: 'Day 5 check-in', sequence_e6: 'Day 14 reflection', sequence_r1: 'Refresh or refund request received', sequence_r3: 'Testimonial thank-you', sequence_r4: 'Refund confirmation', sequence_ex1: 'Practice exercise' };
   const STEPS = ['Starting', 'Being written', 'Final read-through', 'Delivered'];
   const MILESTONES = [10, 25, 50, 100, 250, 500, 1000, 2500, 5000];
 
@@ -427,6 +429,13 @@
     const r = o.reactions || {};
     const reactAt = [].concat((r.hearts || []).map((h) => h.at), (r.answers || []).map((a) => a.at)).filter(Boolean).sort()[0];
     if (reactAt) add(reactAt, `${first(o.name)} left reactions in the guide`, [r.hearts && r.hearts.length ? plural(r.hearts.length, 'heart', 'hearts') : '', r.answers && r.answers.length ? plural(r.answers.length, 'reflection answer', 'reflection answers') : ''].filter(Boolean).join(', '));
+    const x = o.exercise;
+    if (x && x.choice === 'yes') {
+      add(x.chose_at, `${first(o.name)} asked for a practice exercise`, '', 'ok');
+      if (x.status === 'sent') add(x.sent_at, 'Practice exercise emailed', x.title ? `“${x.title}”` : '');
+      else if (x.status === 'failed') add(null, 'Practice exercise didn’t send yet', 'We retry automatically and get an alert if it keeps failing.', 'bad');
+      else add(null, 'Writing their practice exercise', 'Usually arrives within a few minutes.', 'wait');
+    }
     if (o.refunded_at) add(o.refunded_at, `Refunded${refundedCents(o) ? ' ' + fmtMoney(refundedCents(o)) : ''}`, isRefunded(o) ? 'Full refund in Stripe. Refund confirmation email sent automatically.' : 'Partial refund in Stripe.', 'retry');
     const icon = { ok: 'check', retry: 'retry', bad: 'alert', wait: 'dot' };
     return `<ol class="mg-timeline">${items.map((t) => `<li>
@@ -434,6 +443,24 @@
       <span class="mg-timeline__rail" aria-hidden="true"><span class="mg-dot mg-dot--${t.kind}">${ico(icon[t.kind])}</span></span>
       <span><span class="mg-timeline__title">${esc(t.title)}</span>${t.note ? `<br><span class="mg-timeline__note">${esc(t.note)}</span>` : ''}</span>
     </li>`).join('')}</ol>`;
+  }
+
+  // Practice exercise (guide's last slide, question 3).
+  function exerciseBlock(o, n, now) {
+    const x = o.exercise;
+    if (!o.guide) return '';
+    const head = (right) => `<div class="mg-section__head"><span class="mg-label">Practice exercise</span><span class="mg-small">${right}</span></div>`;
+    if (!x) return `<div style="display:grid;gap:8px">${head('')}<p class="mg-small">${esc(n)} hasn’t answered the practice exercise question yet.</p></div>`;
+    if (x.choice === 'no') return `<div style="display:grid;gap:8px">${head(fmtWhen(x.chose_at, now))}<p class="mg-small">${esc(n)} said no thanks.</p></div>`;
+    const d = x.detail || null;
+    const state = x.status === 'sent' ? `Emailed ${fmtWhen(x.sent_at, now)}` : x.status === 'failed' ? 'Didn’t send yet · retrying' : 'Being written';
+    const body = d ? `<div class="mg-quote"><span class="mg-quote__q">${esc(d.title || '')}${d.minutes ? ' · about ' + esc(String(d.minutes)) + ' min' : ''}</span>
+        <p class="mg-small" style="color:var(--ink)">${esc(d.why || '')}</p>
+        <ol style="margin:4px 0 0;padding-left:20px;display:grid;gap:4px">${(d.steps || []).map((st) => `<li class="mg-small" style="color:var(--ink)">${esc(st)}</li>`).join('')}</ol>
+        ${d.notice ? `<p class="mg-small" style="margin-top:6px"><em>Afterward: ${esc(d.notice)}</em></p>` : ''}</div>`
+      : `<p class="mg-small">${esc(n)} said yes. The exercise is being written from their guide.</p>`;
+    const err = x.error ? `<p class="mg-small" style="color:var(--error-text)">${esc(x.error)}</p>` : '';
+    return `<div style="display:grid;gap:8px">${head(esc(state))}${body}${err}</div>`;
   }
 
   function viewOrder(o, now) {
@@ -489,6 +516,7 @@
           <section class="mg-card mg-card--raised" style="display:grid;gap:20px" aria-labelledby="h-told">
             <h2 class="mg-h2" id="h-told">What ${esc(n)} told us</h2>
             ${reactions}
+            ${exerciseBlock(o, n, now)}
             <div class="mg-placeholder">
               <div class="mg-section__head"><span class="mg-label">Day 5 check-in</span><span class="mg-small">${ci ? fmtWhen(ci.at, now) : 'Arrives with the email sequence'}</span></div>
               <div class="mg-opts">${optLabels.map(([k, l]) => `<span class="${ci && ci.answer === k ? 'is-picked' : ''}">${ci && ci.answer === k ? '✓ ' : ''}${l}</span>`).join('')}</div>
@@ -498,7 +526,7 @@
           <section class="mg-card mg-card--raised" style="display:grid;gap:12px" aria-labelledby="h-em">
             <h2 class="mg-h2" id="h-em">Emails to ${esc(n)}</h2>
             <ul class="mg-emails">${(o.emails || []).slice().sort((a, b) => toDate(a.sent_at) - toDate(b.sent_at)).map((e) => `<li>
-              <span><span class="mg-emails__name">${e.type === 'order_confirmation' ? 'Order confirmation' : e.type === 'guide_ready' ? 'Your guide is ready' : esc(e.label || e.type)}</span><span class="mg-sub">${fmtWhen(e.sent_at, now)}</span></span>
+              <span><span class="mg-emails__name">${e.type === 'order_confirmation' ? 'Order confirmation' : e.type === 'guide_ready' ? 'Your guide is ready' : esc(MAIL_LABELS[e.type] || e.label || e.type)}</span><span class="mg-sub">${fmtWhen(e.sent_at, now)}</span></span>
               ${e.status === 'failed' ? `<span class="mg-mail mg-mail--failed">${ico('x')}Didn’t send</span>` : `<span class="mg-mail mg-mail--sent">${ico('check')}Sent</span>`}
             </li>`).join('') || '<li><span class="mg-small">No emails yet.</span></li>'}
             ${o.guide ? `<li><span><span class="mg-emails__name">Day 5 check-in · Day 14 reflection</span><span class="mg-sub">The follow-up emails</span></span><span class="mg-small">Coming soon</span></li>` : ''}</ul>
@@ -1327,6 +1355,9 @@
       history.push(order(nm, nm.toLowerCase().replace(/\s+/, '.') + '@gmail.com', prod, m, 'delivered', o));
     }
     // One refunded order (2026-12-04) so the Refunded tag and filter show in the demo.
+    // Practice exercise examples (2026-12-04).
+    if (history[0] && history[0].guide) { const g = toDate(history[0].guide.delivered_at).getTime(); history[0].exercise = { choice: 'yes', status: 'sent', chose_at: new Date(g + 30 * 60000).toISOString(), sent_at: new Date(g + 31 * 60000).toISOString(), title: 'Name the quiet win out loud', detail: { title: 'Name the quiet win out loud', minutes: 10, why: 'Your guide says your steadiness is the thing people lean on, and that you rarely claim it. This week you practice letting it be seen.', steps: ['Pick one meeting this week where you usually stay quiet.', 'Before it starts, write down one thing you already know that would help the room.', 'Say it in the first ten minutes, in one sentence.', 'Afterward, jot down how people responded.'], notice: 'What changed when you spoke first instead of last?' } }; }
+    if (history[1] && history[1].guide) history[1].exercise = { choice: 'no', status: 'declined', chose_at: history[1].guide.delivered_at };
     if (history[4]) { const r = history[4]; r.amount_cents = 19900; r.payment_status = 'refunded'; r.refunded_amount_cents = 19900; r.refunded_at = new Date(toDate(r.paid_at).getTime() + 2 * 864e5 > now.getTime() ? now.getTime() - 60000 : toDate(r.paid_at).getTime() + 2 * 864e5).toISOString(); }
 
     let today = [];
