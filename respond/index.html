@@ -142,12 +142,16 @@
   const token = q.get('t') || '';
   const unsubToken = q.get('u') || '';
   const answer = q.get('a') || '';
+  // Preview mode (2026-12-04): ?preview=love|thanks|still|notquite|onit|onit-refund|closed|unsub
+  // Shows a screen with sample data so Brooke can approve the copy. Nothing is sent or saved.
+  const preview = q.get('preview') || '';
   const $ = (id) => document.getElementById(id);
   const views = ['loading', 'vProblem', 'vLove', 'vThanks', 'vStill', 'vNotQuite', 'vOnIt', 'vClosed', 'vUnsub'];
   const show = (id) => views.forEach((v) => { $(v).hidden = v !== id; });
   const problem = (msg) => { $('problemMsg').textContent = msg || 'Something went wrong. Just reply to the email and Brooke will help personally.'; show('vProblem'); };
 
   async function call(payload) {
+    if (preview) return { ok: true, data: {} };
     const res = await fetch(FN, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     let data = null;
     try { data = await res.json(); } catch (_) {}
@@ -160,7 +164,20 @@
       : 'We’re double-checking your details and refreshing your guide now. You’ll have it within 24 hours.';
   }
 
+  function startPreview() {
+    const bar = document.createElement('div');
+    bar.textContent = 'Preview with sample details. Nothing you type here is sent or saved.';
+    bar.style.cssText = 'background:#2A2F3A;color:#fff;font:600 13px/1.4 Arial,Helvetica,sans-serif;text-align:center;padding:10px 16px;';
+    document.body.prepend(bar);
+    document.querySelectorAll('.fname').forEach((el) => { el.textContent = 'Jane'; });
+    $('bDate').value = '1988-04-12'; $('bTime').value = '07:45'; $('bPlace').value = 'Asheville, North Carolina, United States';
+    const map = { love: 'vLove', thanks: 'vThanks', still: 'vStill', notquite: 'vNotQuite', closed: 'vClosed', unsub: 'vUnsub' };
+    if (preview === 'onit' || preview === 'onit-refund') { $('onItMsg').textContent = onItMessage(preview === 'onit-refund' ? 'refund' : 'refresh'); return show('vOnIt'); }
+    show(map[preview] || 'vLove');
+  }
+
   async function start() {
+    if (preview) return startPreview();
     if (unsubToken) {
       const r = await call({ action: 'unsubscribe', u: unsubToken });
       return r.ok ? show('vUnsub') : problem(r.data.error);
