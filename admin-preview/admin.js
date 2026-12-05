@@ -6,8 +6,8 @@
 
   // ── Config ────────────────────────────────────────────────────────────
   const CONFIG = {
-    SUPABASE_URL: 'https://qfgvzullaukybsdsmguf.supabase.co',
-    SUPABASE_ANON_KEY: 'sb_publishable_-SYiHM0OBWVUcbSwVo4yhg_116Ixk9z', // publishable key (safe in the browser)
+    SUPABASE_URL: 'https://eueefsdmdxeluhnbnffq.supabase.co',
+    SUPABASE_ANON_KEY: 'sb_publishable_N6LQ3dtHkMAdp9JD0GfdEg_vW_uUUjc', // publishable key (safe in the browser)
     FUNCTION: 'admin-dashboard',
     REFRESH_MS: 30000,                                // same cadence as the account page
     SLOW_AFTER_MIN: 45,                               // "Taking longer than usual" threshold
@@ -50,7 +50,11 @@
     delivered:   { key: 'delivered',   label: 'Delivered',                               tone: 'success',   icon: 'check',  group: 'delivered' },
     emailFailed: { key: 'emailFailed', label: 'Delivered · email didn’t send',           tone: 'attention', icon: 'alert',  group: 'delivered', attention: true },
     failed:      { key: 'failed',      label: 'Couldn’t finish: we’re on it',            tone: 'attention', icon: 'alert',  group: 'failed', attention: true },
+    refunded:    { key: 'refunded',    label: 'Refunded',                                tone: 'neutral',   icon: 'retry',  group: 'refunded' },
   };
+  // Refunds (2026-12-04): full refund = payment_status 'refunded'; partial keeps 'paid' with refunded_amount_cents.
+  const isRefunded = (o) => o.payment_status === 'refunded';
+  const refundedCents = (o) => typeof o.refunded_amount_cents === 'number' ? o.refunded_amount_cents : (isRefunded(o) && typeof o.amount_cents === 'number' ? o.amount_cents : 0);
 
   // ── State ─────────────────────────────────────────────────────────────
   const state = {
@@ -113,6 +117,7 @@
   // ── Derivations ───────────────────────────────────────────────────────
   function statusOf(o, now) {
     if (o.payment_status === 'pending') return S.pending;
+    if (isRefunded(o)) return S.refunded;
     const j = o.job || {};
     if (j.status === 'failed') return S.failed;
     if (j.status === 'delivered') {
@@ -155,12 +160,14 @@
 
   function stats(now) {
     const from = periodStart(state.period, now);
-    const paid = state.orders.filter((o) => o.payment_status !== 'pending' && toDate(o.paid_at) >= from);
-    const amounts = paid.map((o) => o.amount_cents).filter((c) => typeof c === 'number');
+    const bought = state.orders.filter((o) => o.payment_status !== 'pending' && toDate(o.paid_at) >= from);
+    const paid = bought.filter((o) => !isRefunded(o));   // fully refunded orders don't count as orders or revenue
+    const refundedCount = bought.length - paid.length;
+    const amounts = paid.map((o) => typeof o.amount_cents === 'number' ? o.amount_cents - refundedCents(o) : null).filter((c) => typeof c === 'number');
     const delivered = state.orders.filter((o) => o.guide && o.guide.delivered_at && toDate(o.guide.delivered_at) >= from);
     const avg = delivered.length ? Math.round(delivered.reduce((t, o) => t + mins(o.paid_at, o.guide.delivered_at), 0) / delivered.length) : null;
     const byProduct = (p) => paid.filter((o) => o.product === p).length;
-    const costed = paid.filter((o) => o.cost && typeof o.cost.usd === 'number');
+    const costed = bought.filter((o) => o.cost && typeof o.cost.usd === 'number');   // refunded guides still cost us
     const costTotal = costed.reduce((t, o) => t + o.cost.usd, 0);
     return {
       cost: costed.length ? fmtUsd(costTotal) : null,
@@ -170,6 +177,7 @@
       split: `${byProduct('lift-light')} Lift · ${byProduct('launch-light')} Launch`,
       revenue: amounts.length ? fmtMoney(amounts.reduce((a, b) => a + b, 0)) : null,
       revenuePartial: amounts.length > 0 && amounts.length < paid.length,
+      refundedCount,
       delivered: delivered.length,
       avg,
     };
@@ -180,6 +188,7 @@
     state.orders.forEach((o) => {
       const n = first(o.name);
       if (o.payment_status !== 'pending') ev.push({ at: o.paid_at, text: `${n} bought ${product(o.product)}` });
+      if (o.refunded_at) ev.push({ at: o.refunded_at, text: `${n} was refunded${refundedCents(o) ? ' ' + fmtMoney(refundedCents(o)) : ''}` });
       if (o.guide && o.guide.delivered_at) ev.push({ at: o.guide.delivered_at, text: `${n}’s guide was delivered` });
       if (o.job && o.job.status === 'failed' && o.job.finished_at) ev.push({ at: o.job.finished_at, text: `${n}’s guide couldn’t be finished` });
       const r = o.reactions || {};
@@ -285,7 +294,7 @@
       </section>
 
       <section class="mg-stats" aria-label="Headline numbers">
-        <div class="mg-stat"><span class="mg-stat__label">Orders</span><span class="mg-stat__num">${st.orders}</span><span class="mg-stat__note mg-only-desktop">${esc(st.split)}</span></div>
+        <div class="mg-stat"><span class="mg-stat__label">Orders</span><span class="mg-stat__num">${st.orders}</span><span class="mg-stat__note mg-only-desktop">${esc(st.split)}${st.refundedCount ? ` · ${st.refundedCount} refunded` : ""}</span></div>
         <div class="mg-stat"><span class="mg-stat__label">Revenue</span><span class="mg-stat__num">${st.revenue ? esc(st.revenue) : '—'}</span><span class="mg-stat__note">${st.revenue ? (st.revenuePartial ? 'Some orders don’t have an amount yet' : '&nbsp;') : 'Appears once we save amounts'}</span></div>
         <div class="mg-stat"><span class="mg-stat__label">Guides delivered</span><span class="mg-stat__num">${st.delivered}</span><span class="mg-stat__note mg-only-desktop">${st.avg != null ? `Usually ${st.avg} min` : '&nbsp;'}</span></div>
         <div class="mg-stat"><span class="mg-stat__label">Cost to make guides</span><span class="mg-stat__num">${st.cost ? esc(st.cost) : '—'}</span><span class="mg-stat__note">${st.cost ? `About ${esc(st.costAvg)} per guide` : 'Tracked from Dec 3 on'}</span></div>
@@ -326,6 +335,7 @@
       if (f.product !== 'all' && o.product !== f.product) return false;
       if (f.status === 'progress' && s.group !== 'progress') return false;
       if (f.status === 'delivered' && s.group !== 'delivered') return false;
+      if (f.status === 'refunded' && s.group !== 'refunded') return false;
       if (f.status === 'attention' && !needsAttention(o, s)) return false;
       if (q && !(`${o.name} ${o.email} ${o.order_number}`.toLowerCase().includes(q))) return false;
       return true;
@@ -343,6 +353,8 @@
       ['progress', `In progress · ${count((s) => s.group === 'progress')}`, ''],
       ['delivered', `Delivered · ${count((s) => s.group === 'delivered')}`, ''],
     ];
+    const refundedN = count((s) => s.group === 'refunded');
+    if (refundedN || f.status === 'refunded') chips.push(['refunded', `Refunded · ${refundedN}`, '']);
     return `<div class="mg-wrap">
       <div class="mg-row">
         <div class="mg-head"><h1 class="mg-h1" tabindex="-1">Orders</h1><p class="mg-small">${plural(state.orders.length, 'order', 'orders')} in all · newest first</p></div>
@@ -415,6 +427,7 @@
     const r = o.reactions || {};
     const reactAt = [].concat((r.hearts || []).map((h) => h.at), (r.answers || []).map((a) => a.at)).filter(Boolean).sort()[0];
     if (reactAt) add(reactAt, `${first(o.name)} left reactions in the guide`, [r.hearts && r.hearts.length ? plural(r.hearts.length, 'heart', 'hearts') : '', r.answers && r.answers.length ? plural(r.answers.length, 'reflection answer', 'reflection answers') : ''].filter(Boolean).join(', '));
+    if (o.refunded_at) add(o.refunded_at, `Refunded${refundedCents(o) ? ' ' + fmtMoney(refundedCents(o)) : ''}`, isRefunded(o) ? 'Full refund in Stripe. Refund confirmation email sent automatically.' : 'Partial refund in Stripe.', 'retry');
     const icon = { ok: 'check', retry: 'retry', bad: 'alert', wait: 'dot' };
     return `<ol class="mg-timeline">${items.map((t) => `<li>
       <time${t.at ? ` datetime="${esc(t.at)}"` : ''}>${t.at ? fmtWhen(t.at, now) : ''}</time>
@@ -441,6 +454,7 @@
     const metaBits = [esc(o.email), `Bought ${esc(fmtLongDay(o.paid_at))} at ${fmtTime(o.paid_at)}`];
     if (o.guide && o.guide.delivered_at) metaBits.push(`Guide ready in ${mins(o.paid_at, o.guide.delivered_at)} minutes`);
     if (typeof o.amount_cents === 'number') metaBits.push(`Paid ${fmtMoney(o.amount_cents)}`);
+    if (o.refunded_at) metaBits.push(`Refunded ${refundedCents(o) ? fmtMoney(refundedCents(o)) + ' ' : ''}on ${esc(fmtLongDay(o.refunded_at))}`);
     if (o.cost && typeof o.cost.usd === 'number') metaBits.push(`Cost to make ${fmtUsd(o.cost.usd)}${j.retry_count ? ' (includes the restart)' : ''}`);
 
     const reactions = (r.answers && r.answers.length) || (r.hearts && r.hearts.length)
