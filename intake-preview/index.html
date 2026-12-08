@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow, noarchive">
-<title>Lift Light â€” Let's Start With You</title>
+<title>Lift Light — Let's Start With You</title>
 <meta name="description" content="A personalized Magnella guide, delivered to your inbox.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -84,7 +84,7 @@
     background: #fff;
   }
   .product-card:hover { border-color: var(--gold); }
-  /* Tied to the radio's :checked state via :has() â€” stays locked to actual
+  /* Tied to the radio's :checked state via :has() — stays locked to actual
      form value, immune to JS/browser event-ordering quirks. */
   .product-card:has(input:checked),
   .product-card.selected {
@@ -103,7 +103,7 @@
   }
   .product-card:has(input:checked)::after,
   .product-card.selected::after {
-    content: "âœ“";
+    content: "✓";
     position: absolute;
     top: 10px;
     right: 12px;
@@ -343,9 +343,9 @@
         <input type="hidden" id="birth_country" name="birth_country">
       </div>
 
-      <button type="button" class="why-btn" id="whyBtn" aria-expanded="false" aria-controls="whyPanel">Why we ask for birth details <span class="i" aria-hidden="true">â“˜</span></button>
+      <button type="button" class="why-btn" id="whyBtn" aria-expanded="false" aria-controls="whyPanel">Why we ask for birth details <span class="i" aria-hidden="true">ⓘ</span></button>
       <div class="why-panel" id="whyPanel" hidden>
-        Your birth date, time and place map your unique blueprint. It's what makes your guide yours and no one else's. We use your details only to create and deliver your guide, and we don't sell your personal information. <a href="https://magnella.com/lift-light#faq" target="_blank" rel="noopener">More in our FAQ â†’</a>
+        Your birth date, time and place map your unique blueprint. It's what makes your guide yours and no one else's. We use your details only to create and deliver your guide, and we don't sell your personal information. <a href="https://magnella.com/lift-light#faq" target="_blank" rel="noopener">More in our FAQ →</a>
       </div>
 
       <hr class="gold-line">
@@ -356,12 +356,13 @@
       </label>
 
       <button type="submit" id="submitBtn">Proceed to Checkout</button>
+      <p id="codeNote" hidden style="margin:10px 0 0; text-align:center; font-size:13px; color:var(--mute);">Your code will be applied at checkout.</p>
       <div class="msg error" id="errMsg"></div>
     </form>
   </div>
 
   <div class="card success-screen" id="successCard">
-    <div class="check">âœ¦</div>
+    <div class="check">✦</div>
     <h2>You're in</h2>
     <p>We're building your guide now. It'll land in your inbox <strong>within an hour</strong>.</p>
     <p style="margin-top:16px; font-size:13px;">Check your spam folder if you don't see it. The email will come from <strong>hello@magnella.com</strong>.</p>
@@ -381,7 +382,7 @@
   const SUPABASE_URL = 'https://qfgvzullaukybsdsmguf.supabase.co';
   const SUPABASE_ANON_KEY = 'sb_publishable_-SYiHM0OBWVUcbSwVo4yhg_116Ixk9z';
 
-  // â”€â”€ Pre-launch lock (2026-12-04) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Pre-launch lock (2026-12-04) ──────────────────────────────────────
   // While true, the form only shows for visitors with ?preview=<code> in the
   // link. The checkout function checks the code itself (MAGNELLA_PRELAUNCH_CODE
   // secret), so this is only the friendly front door. On launch day: set this
@@ -396,6 +397,21 @@
     document.getElementById('formCard').hidden = true;
     document.getElementById('comingCard').hidden = false;
   }
+
+  // ── Promo code from the link (2026-12-08) ──────────────────────────────
+  // ?code=VIPGUIDE is passed to the checkout function as promo_code; the
+  // server looks it up in Stripe and applies it if it's live. Anything that
+  // doesn't look like a code is ignored. Kept for the tab like the preview code.
+  const cleanCode = (v) => {
+    const c = String(v || '').trim().slice(0, 40);
+    return /^[A-Za-z0-9_-]+$/.test(c) ? c : '';
+  };
+  let PROMO_CODE = cleanCode(new URLSearchParams(window.location.search).get('code'));
+  try {
+    if (PROMO_CODE) sessionStorage.setItem('mg_promo', PROMO_CODE);
+    else PROMO_CODE = cleanCode(sessionStorage.getItem('mg_promo'));
+  } catch (_) {}
+  if (PROMO_CODE) document.getElementById('codeNote').hidden = false;
 
   const form = document.getElementById('intakeForm');
   const formCard = document.getElementById('formCard');
@@ -414,7 +430,7 @@
     });
   });
 
-  // â”€â”€ Products on sale (2026-12-04) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Products on sale (2026-12-04) ─────────────────────────────────────
   // To sell Launch Light again, add 'launch-light' to this list (and set its
   // Stripe price secret). With one product, the picker is hidden and a header
   // names the product; with two or more, the picker comes back.
@@ -438,7 +454,7 @@
     // document.getElementById('productFixed').hidden = false;
   }
 
-  // Query-string product preselect â€” the Lovable CTA links here with
+  // Query-string product preselect — the Lovable CTA links here with
   // ?product=lift-light so visitors land with the right card chosen.
   // Only products on sale can be preselected.
   {
@@ -452,7 +468,7 @@
     }
   }
 
-  // â”€â”€ Birth location finder (2026-12-04) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Birth location finder (2026-12-04) ────────────────────────────────
   // Photon (photon.komoot.io): free OpenStreetMap geocoder, no key. Picking a
   // suggestion fills hidden birth_city ("City, State") + birth_country.
   const placeInput = document.getElementById('birth_place');
@@ -554,7 +570,7 @@
     }
   });
 
-  // â”€â”€ "Why we ask for birth details" toggle â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── "Why we ask for birth details" toggle ─────────────────────────────
   const whyBtn = document.getElementById('whyBtn');
   const whyPanel = document.getElementById('whyPanel');
   whyBtn.addEventListener('click', () => {
@@ -611,8 +627,9 @@
       terms_accepted: agreeBox.checked,
     };
     if (PREVIEW_CODE) payload.preview_code = PREVIEW_CODE;
+    if (PROMO_CODE) payload.promo_code = PROMO_CODE;
 
-    // Birth time: HH:MM from the time input â†’ HH:MM:SS for Postgres time type.
+    // Birth time: HH:MM from the time input → HH:MM:SS for Postgres time type.
     // If unknown-time is checked OR the field is empty, send null.
     if (!unknownTime.checked && data.get('birth_time')) {
       const t = data.get('birth_time');
@@ -657,7 +674,7 @@
       }
 
       // Hand off to Stripe Checkout. Browser navigates away; webhook on the
-      // other side flips payment_status â†’ paid and the generator fires.
+      // other side flips payment_status → paid and the generator fires.
       window.location.href = parsed.url;
     } catch (err) {
       showError(`Network error: ${err.message}. Please try again.`);
