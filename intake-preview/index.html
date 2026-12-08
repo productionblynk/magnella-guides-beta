@@ -474,15 +474,27 @@
     locPicked = o.line;
     hideLoc();
   }
-  function showLoc(features) {
-    locList.innerHTML = '';
-    const seen = new Set();
+  // Photon results -> {name, state, country} rows.
+  function fromPhoton(features) {
+    const out = [];
     for (const f of features) {
       const p = f.properties || {};
       if (!PLACE_TYPES.has(p.osm_value || '')) continue;
-      const name = p.name || p.city || '';
-      const state = p.state || p.county || '';
-      const country = p.country || '';
+      out.push({ name: p.name || p.city || '', state: p.state || p.county || '', country: p.country || '' });
+    }
+    return out;
+  }
+  // Open-Meteo results (backup when Photon is slow or down, 2026-12-08).
+  function fromOpenMeteo(results) {
+    return (results || [])
+      .filter((r) => /^PPL/.test(r.feature_code || 'PPL'))
+      .map((r) => ({ name: r.name || '', state: r.admin1 || r.admin2 || '', country: r.country || '' }));
+  }
+  function showLoc(places) {
+    locList.innerHTML = '';
+    const seen = new Set();
+    for (const pl of places) {
+      const name = pl.name, state = pl.state, country = pl.country;
       if (!name || !country) continue;
       const line = [name, state, country].filter(Boolean).join(', ');
       if (seen.has(line)) continue;
@@ -502,12 +514,23 @@
   }
   async function searchLoc(q) {
     const seq = ++locSeq;
+    // Photon first (2.5s limit), then Open-Meteo as a backup so a slow or
+    // down Photon never leaves people without a list (2026-12-08 outage).
+    let places = null;
     try {
-      const res = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lang=en&limit=8`);
-      if (!res.ok) return;
-      const data = await res.json();
-      if (seq === locSeq) showLoc(data.features || []);
-    } catch (_) { /* offline â€” they can still type "City, Country" */ }
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), 2500);
+      const res = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lang=en&limit=8`, { signal: ctl.signal });
+      clearTimeout(t);
+      if (res.ok) { const data = await res.json(); places = fromPhoton(data.features || []); }
+    } catch (_) { /* fall through to the backup */ }
+    if (!places || !places.length) {
+      try {
+        const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q.split(',')[0].trim())}&count=8&language=en&format=json`);
+        if (res.ok) { const data = await res.json(); places = fromOpenMeteo(data.results); }
+      } catch (_) { /* offline: they can still type "City, Country" */ }
+    }
+    if (seq === locSeq && places) showLoc(places);
   }
   placeInput.addEventListener('input', () => {
     if (placeInput.value !== locPicked) { cityField.value = ''; countryField.value = ''; locPicked = ''; }
