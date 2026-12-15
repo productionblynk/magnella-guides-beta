@@ -172,6 +172,14 @@ h1[tabindex="-1"]:focus { outline: none; box-shadow: none; }   /* focus moves he
 .mg-stat__label { font-size: 14px; font-weight: 600; color: var(--muted); display: inline-flex; align-items: center; gap: 8px; }
 .mg-stat__num { font: 600 48px/1 var(--serif); color: var(--ink); }
 .mg-stat__note { font-size: 13px; line-height: 1.4; color: var(--muted); }
+.mg-stat__fine { font-size: 12px; opacity: 0.85; }
+.mg-stat__toggle {
+  justify-self: start; margin-top: 6px; padding: 5px 12px; font-family: inherit; font-size: 12.5px; font-weight: 600; line-height: 1.2;
+  color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: 999px; cursor: pointer;
+}
+.mg-stat__toggle:hover { border-color: var(--gold-line); background: #FFFDF8; }
+.mg-stat__toggle[aria-pressed="true"] { background: var(--gold-wash); border-color: var(--gold-line); }
+.mg-stat__toggle:focus-visible { outline: 2px solid var(--gold-line); outline-offset: 2px; }
 .mg-stat--gold { background: var(--gold-wash); border-color: var(--gold-line); box-shadow: none; }
 .mg-stat--gold .mg-stat__label, .mg-stat--gold .mg-stat__note { color: var(--ink); }
 .mg-stat--attn { border-color: rgba(162, 70, 62, 0.28); }
