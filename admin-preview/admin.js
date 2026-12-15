@@ -68,6 +68,7 @@
     // Cost card: customers only (default) or with testing added (2026-12-15).
     includeTesting: (() => { try { return localStorage.getItem('mg.includeTesting') === '1'; } catch (e) { return false; } })(),
     testing: null,              // { live: [{at, usd, estimated}], staging: [...] | null }
+    anthropic: null,            // Anthropic's billed cost: { days: [{day, usd}], refreshed_at, fetched_at } | null
     filters: { q: '', status: 'all', product: 'all', range: 'all' }, // 'all' so earlier days aren't hidden
     slideAt: {},                // order_number -> slide index in the guide viewer
     customersQ: '', guidesQ: '',
@@ -165,14 +166,25 @@
 
   // Cost card with the "Include testing" switch (2026-12-15).
   function costCard(st) {
-    const t = st.testing;
-    const on = state.includeTesting && t;
-    const num = on ? t.withAll : (st.cost || '—');
-    const label = on ? 'Cost incl. testing' : 'Cost to make guides';
-    const note = on
-      ? `Customers ${esc(fmtUsd(st.costTotalUsd))} · Testing ${esc(fmtUsd(t.total))}<br><span class="mg-stat__fine" title="Logged from Dec 3. Anthropic’s bill is the final word.">Live tests ${esc(fmtUsd(t.live))} · Staging ${t.stagingMissing ? 'unavailable' : esc(fmtUsd(t.staging))}</span>`
-      : (st.cost ? `About ${esc(st.costAvg)} per guide` : 'Tracked from Dec 3 on');
-    const toggle = t ? `<button type="button" class="mg-stat__toggle" data-action="testing" aria-pressed="${on ? 'true' : 'false'}">${on ? 'Customers only' : 'Include testing'}</button>` : '';
+    const t = st.testing, b = st.billed;
+    const on = state.includeTesting && (t || b);
+    let num, label, note;
+    if (on && b) {
+      // Anthropic's own bill: matches the Claude Console's Cost page.
+      label = 'Anthropic bill';
+      num = fmtUsd(b.total);
+      const asOf = b.asOf ? new Date(b.asOf).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+      note = `Customers ${esc(fmtUsd(st.costTotalUsd))} · Testing &amp; other ${esc(fmtUsd(b.other))}<br><span class="mg-stat__fine">${b.todayOnly ? 'Today’s bill shows up within a day. ' : ''}From Anthropic${asOf ? `, updated ${esc(asOf)}` : ''}</span>`;
+    } else if (on) {
+      label = 'Cost incl. testing';
+      num = t.withAll;
+      note = `Customers ${esc(fmtUsd(st.costTotalUsd))} · Testing ${esc(fmtUsd(t.total))}<br><span class="mg-stat__fine" title="Logged from Dec 3. Anthropic’s bill is the final word.">Live tests ${esc(fmtUsd(t.live))} · Staging ${t.stagingMissing ? 'unavailable' : esc(fmtUsd(t.staging))}</span>`;
+    } else {
+      label = 'Cost to make guides';
+      num = st.cost || '—';
+      note = st.cost ? `About ${esc(st.costAvg)} per guide` : 'Tracked from Dec 3 on';
+    }
+    const toggle = (t || b) ? `<button type="button" class="mg-stat__toggle" data-action="testing" aria-pressed="${on ? 'true' : 'false'}">${on ? 'Customers only' : 'Include testing'}</button>` : '';
     return `<div class="mg-stat"><span class="mg-stat__label">${label}</span><span class="mg-stat__num">${esc(num)}</span><span class="mg-stat__note">${note}</span>${toggle}</div>`;
   }
 
@@ -193,6 +205,10 @@
     const liveTest = T ? tsum(T.live) : 0;
     const stagingTest = T && T.staging ? tsum(T.staging) : 0;
     const testTotal = liveTest + stagingTest;
+    // Anthropic's bill for the period (UTC days; lags 4-24h, so today is usually missing).
+    const A = state.anthropic;
+    const fromDay = new Date(from.getTime() - from.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+    const billed = A ? A.days.filter((d) => d.day >= fromDay).reduce((t, d) => t + d.usd, 0) : null;
     return {
       cost: costed.length ? fmtUsd(costTotal) : null,
       costAvg: costed.length ? fmtUsd(costTotal / costed.length) : null,
@@ -203,6 +219,12 @@
         stagingMissing: !T.staging,
         withAll: fmtUsd(costTotal + testTotal),
       } : null,
+      billed: billed == null ? null : {
+        total: billed,
+        other: Math.max(0, billed - costTotal),
+        asOf: A.refreshed_at || A.fetched_at,
+        todayOnly: state.period === 'today',
+      },
       orders: paid.length,
       split: `${byProduct('lift-light')} Lift · ${byProduct('launch-light')} Launch`,
       revenue: amounts.length ? fmtMoney(amounts.reduce((a, b) => a + b, 0)) : null,
@@ -1266,7 +1288,7 @@
       const rt = route();
       const sig = (list) => JSON.stringify((list || []).find((x) => x.order_number === rt.id) || null);
       const unchanged = opts.silent && state.screen === 'app' && rt.name === 'order' && sig(state.orders) === sig(r.data.orders);
-      state.me = r.data.me; state.orders = r.data.orders || []; state.waitlist = r.data.waitlist || []; state.testing = r.data.testing || null;
+      state.me = r.data.me; state.orders = r.data.orders || []; state.waitlist = r.data.waitlist || []; state.testing = r.data.testing || null; state.anthropic = r.data.anthropic || null;
       if (unchanged) { state.loadedAt = new Date(); state.refreshFailedAt = null; return; }
       state.loadedAt = new Date(); state.refreshFailedAt = null;
       state.screen = 'app';
@@ -1442,7 +1464,9 @@
     const tAt = (h) => new Date(now - h * 36e5).toISOString();
     const testing = { live: [{ at: tAt(30), usd: 1.42, estimated: false }, { at: tAt(31), usd: 0.6, estimated: true }],
       staging: [2, 5, 26, 50, 75, 120].map((h, i) => ({ at: tAt(h), usd: [0.9, 1.1, 2.3, 1.7, 0.8, 1.6][i], estimated: i === 3 })) };
-    return { me: state.me, orders: today.concat(history), waitlist: wl, testing, generated_at: now.toISOString() };
+    const dayAgo = (n) => new Date(now - n * 864e5).toISOString().slice(0, 10);
+    const anthropic = { days: [1, 2, 3, 4, 5, 6].map((n, i) => ({ day: dayAgo(n), usd: [4.1, 6.3, 2.2, 9.8, 3.4, 5.0][i] })), refreshed_at: new Date(now - 5 * 36e5).toISOString(), fetched_at: now.toISOString() };
+    return { me: state.me, orders: today.concat(history), waitlist: wl, testing, anthropic, generated_at: now.toISOString() };
   }
 
   boot();
