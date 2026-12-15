@@ -65,6 +65,9 @@
     orders: [], waitlist: [],
     loadedAt: null, refreshFailedAt: null,
     period: 'today',
+    // Cost card: customers only (default) or with testing added (2026-12-15).
+    includeTesting: (() => { try { return localStorage.getItem('mg.includeTesting') === '1'; } catch (e) { return false; } })(),
+    testing: null,              // { live: [{at, usd, estimated}], staging: [...] | null }
     filters: { q: '', status: 'all', product: 'all', range: 'all' }, // 'all' so earlier days aren't hidden
     slideAt: {},                // order_number -> slide index in the guide viewer
     customersQ: '', guidesQ: '',
@@ -160,6 +163,19 @@
     return new Date(0);
   }
 
+  // Cost card with the "Include testing" switch (2026-12-15).
+  function costCard(st) {
+    const t = st.testing;
+    const on = state.includeTesting && t;
+    const num = on ? t.withAll : (st.cost || '—');
+    const label = on ? 'Cost incl. testing' : 'Cost to make guides';
+    const note = on
+      ? `Customers ${esc(fmtUsd(st.costTotalUsd))} · Testing ${esc(fmtUsd(t.total))}<br><span class="mg-stat__fine" title="Logged from Dec 3. Anthropic’s bill is the final word.">Live tests ${esc(fmtUsd(t.live))} · Staging ${t.stagingMissing ? 'unavailable' : esc(fmtUsd(t.staging))}</span>`
+      : (st.cost ? `About ${esc(st.costAvg)} per guide` : 'Tracked from Dec 3 on');
+    const toggle = t ? `<button type="button" class="mg-stat__toggle" data-action="testing" aria-pressed="${on ? 'true' : 'false'}">${on ? 'Customers only' : 'Include testing'}</button>` : '';
+    return `<div class="mg-stat"><span class="mg-stat__label">${label}</span><span class="mg-stat__num">${esc(num)}</span><span class="mg-stat__note">${note}</span>${toggle}</div>`;
+  }
+
   function stats(now) {
     const from = periodStart(state.period, now);
     const bought = state.orders.filter((o) => o.payment_status !== 'pending' && toDate(o.paid_at) >= from);
@@ -169,12 +185,24 @@
     const delivered = state.orders.filter((o) => o.guide && o.guide.delivered_at && toDate(o.guide.delivered_at) >= from);
     const avg = delivered.length ? Math.round(delivered.reduce((t, o) => t + mins(o.paid_at, o.guide.delivered_at), 0) / delivered.length) : null;
     const byProduct = (p) => paid.filter((o) => o.product === p).length;
-    const costed = bought.filter((o) => o.cost && typeof o.cost.usd === 'number');   // refunded guides still cost us
+    // Customer cost only: test orders' cost is counted under testing below.
+    const costed = bought.filter((o) => !o.is_test && o.cost && typeof o.cost.usd === 'number');   // refunded guides still cost us
     const costTotal = costed.reduce((t, o) => t + o.cost.usd, 0);
+    const tsum = (list) => (list || []).filter((e) => toDate(e.at) >= from).reduce((t, e) => t + (e.usd || 0), 0);
+    const T = state.testing;
+    const liveTest = T ? tsum(T.live) : 0;
+    const stagingTest = T && T.staging ? tsum(T.staging) : 0;
+    const testTotal = liveTest + stagingTest;
     return {
       cost: costed.length ? fmtUsd(costTotal) : null,
       costAvg: costed.length ? fmtUsd(costTotal / costed.length) : null,
       costCount: costed.length,
+      costTotalUsd: costTotal,
+      testing: T ? {
+        total: testTotal, live: liveTest, staging: stagingTest,
+        stagingMissing: !T.staging,
+        withAll: fmtUsd(costTotal + testTotal),
+      } : null,
       orders: paid.length,
       split: `${byProduct('lift-light')} Lift · ${byProduct('launch-light')} Launch`,
       revenue: amounts.length ? fmtMoney(amounts.reduce((a, b) => a + b, 0)) : null,
@@ -299,7 +327,7 @@
         <div class="mg-stat"><span class="mg-stat__label">Orders</span><span class="mg-stat__num">${st.orders}</span><span class="mg-stat__note mg-only-desktop">${esc(st.split)}${st.refundedCount ? ` · ${st.refundedCount} refunded` : ""}</span></div>
         <div class="mg-stat"><span class="mg-stat__label">Revenue</span><span class="mg-stat__num">${st.revenue ? esc(st.revenue) : '—'}</span><span class="mg-stat__note">${st.revenue ? (st.revenuePartial ? 'Some orders don’t have an amount yet' : '&nbsp;') : 'Appears once we save amounts'}</span></div>
         <div class="mg-stat"><span class="mg-stat__label">Guides delivered</span><span class="mg-stat__num">${st.delivered}</span><span class="mg-stat__note mg-only-desktop">${st.avg != null ? `Usually ${st.avg} min` : '&nbsp;'}</span></div>
-        <div class="mg-stat"><span class="mg-stat__label">Cost to make guides</span><span class="mg-stat__num">${st.cost ? esc(st.cost) : '—'}</span><span class="mg-stat__note">${st.cost ? `About ${esc(st.costAvg)} per guide` : 'Tracked from Dec 3 on'}</span></div>
+        ${costCard(st)}
         <div class="mg-stat mg-stat--gold"><span class="mg-stat__label">Being written now</span><span class="mg-stat__num">${prog.length}</span><span class="mg-stat__note mg-only-desktop">${prog.some((o) => statusOf(o, now) === S.slow) ? 'One is slow' : prog.length ? 'On track' : '&nbsp;'}</span></div>
         <a class="mg-stat mg-stat--attn" href="#attention"><span class="mg-stat__label">${ico('alert')}Needs attention</span><span class="mg-stat__num">${attn.length}</span><span class="mg-stat__note mg-only-desktop">${attn.length ? 'See below' : 'All clear'}</span></a>
       </section>
@@ -454,7 +482,15 @@
     if (x.choice === 'no') return `<div style="display:grid;gap:8px">${head(fmtWhen(x.chose_at, now))}<p class="mg-small">${esc(n)} said no thanks.</p></div>`;
     const d = x.detail || null;
     const state = x.status === 'sent' ? `Emailed ${fmtWhen(x.sent_at, now)}` : x.status === 'failed' ? 'Didn’t send yet · retrying' : 'Being written';
-    const body = d ? `<div class="mg-quote"><span class="mg-quote__q">${esc(d.title || '')}${d.minutes ? ' · about ' + esc(String(d.minutes)) + ' min' : ''}</span>
+    // 2026-12-08: Brooke's short card (title, time_label, growth_edge, notice,
+    // practice, reflect_question). Older rows have minutes/why/steps/notice.
+    const isCard = d && typeof d.practice === 'string';
+    const body = isCard ? `<div class="mg-quote"><span class="mg-quote__q">${esc(d.title || '')}${d.time_label ? ' · ' + esc(d.time_label) : ''}</span>
+        ${d.growth_edge ? `<p class="mg-small">Growth edge: <strong>${esc(d.growth_edge)}</strong></p>` : ''}
+        ${d.notice ? `<p class="mg-small" style="color:var(--ink)">${esc(d.notice)}</p>` : ''}
+        <p class="mg-small" style="color:var(--ink)"><strong>${esc(d.practice)}</strong></p>
+        ${d.reflect_question ? `<p class="mg-small" style="margin-top:6px"><em>Afterward: ${esc(d.reflect_question)}</em></p>` : ''}</div>`
+      : d ? `<div class="mg-quote"><span class="mg-quote__q">${esc(d.title || '')}${d.minutes ? ' · about ' + esc(String(d.minutes)) + ' min' : ''}</span>
         <p class="mg-small" style="color:var(--ink)">${esc(d.why || '')}</p>
         <ol style="margin:4px 0 0;padding-left:20px;display:grid;gap:4px">${(d.steps || []).map((st) => `<li class="mg-small" style="color:var(--ink)">${esc(st)}</li>`).join('')}</ol>
         ${d.notice ? `<p class="mg-small" style="margin-top:6px"><em>Afterward: ${esc(d.notice)}</em></p>` : ''}</div>`
@@ -1079,6 +1115,11 @@
     if (!t) return;
     const a = t.dataset.action;
     if (a === 'period') { state.period = t.dataset.value; render(); }
+    if (a === 'testing') {
+      state.includeTesting = !state.includeTesting;
+      try { localStorage.setItem('mg.includeTesting', state.includeTesting ? '1' : '0'); } catch (e) { /* private mode: just this visit */ }
+      render();
+    }
     if (a === 'status') { state.filters.status = t.dataset.value; render(); }
     if (a === 'csv') downloadCsv();
     if (a === 'more-waitlist') { state.waitlistShown += CONFIG.WAITLIST_PAGE; renderResults('waitlist'); }
@@ -1225,7 +1266,7 @@
       const rt = route();
       const sig = (list) => JSON.stringify((list || []).find((x) => x.order_number === rt.id) || null);
       const unchanged = opts.silent && state.screen === 'app' && rt.name === 'order' && sig(state.orders) === sig(r.data.orders);
-      state.me = r.data.me; state.orders = r.data.orders || []; state.waitlist = r.data.waitlist || [];
+      state.me = r.data.me; state.orders = r.data.orders || []; state.waitlist = r.data.waitlist || []; state.testing = r.data.testing || null;
       if (unchanged) { state.loadedAt = new Date(); state.refreshFailedAt = null; return; }
       state.loadedAt = new Date(); state.refreshFailedAt = null;
       state.screen = 'app';
@@ -1355,8 +1396,8 @@
       history.push(order(nm, nm.toLowerCase().replace(/\s+/, '.') + '@gmail.com', prod, m, 'delivered', o));
     }
     // One refunded order (2026-12-04) so the Refunded tag and filter show in the demo.
-    // Practice exercise examples (2026-12-04).
-    if (history[0] && history[0].guide) { const g = toDate(history[0].guide.delivered_at).getTime(); history[0].exercise = { choice: 'yes', status: 'sent', chose_at: new Date(g + 30 * 60000).toISOString(), sent_at: new Date(g + 31 * 60000).toISOString(), title: 'Name the quiet win out loud', detail: { title: 'Name the quiet win out loud', minutes: 10, why: 'Your guide says your steadiness is the thing people lean on, and that you rarely claim it. This week you practice letting it be seen.', steps: ['Pick one meeting this week where you usually stay quiet.', 'Before it starts, write down one thing you already know that would help the room.', 'Say it in the first ten minutes, in one sentence.', 'Afterward, jot down how people responded.'], notice: 'What changed when you spoke first instead of last?' } }; }
+    // Practice exercise examples (2026-12-04; card shape 2026-12-08).
+    if (history[0] && history[0].guide) { const g = toDate(history[0].guide.delivered_at).getTime(); history[0].exercise = { choice: 'yes', status: 'sent', chose_at: new Date(g + 30 * 60000).toISOString(), sent_at: new Date(g + 31 * 60000).toISOString(), title: 'Send the First Draft', detail: { title: 'Send the First Draft', time_label: 'A few minutes', growth_edge: 'Letting your voice be heard sooner', notice: 'You polish your ideas until they shine, so people usually only get the finished version.', practice: 'This week, let someone see the sketch. Put a thought that’s still taking shape in front of people whose opinion you value.', reflect_question: 'How did it feel to share it unfiltered, and what came back to you?' } }; }
     if (history[1] && history[1].guide) history[1].exercise = { choice: 'no', status: 'declined', chose_at: history[1].guide.delivered_at };
     if (history[4]) { const r = history[4]; r.amount_cents = 19900; r.payment_status = 'refunded'; r.refunded_amount_cents = 19900; r.refunded_at = new Date(toDate(r.paid_at).getTime() + 2 * 864e5 > now.getTime() ? now.getTime() - 60000 : toDate(r.paid_at).getTime() + 2 * 864e5).toISOString(); }
 
@@ -1397,7 +1438,11 @@
       const nm = wlNames[i % wlNames.length];
       wl.push({ first_name: nm, email: `${nm.replace(/\W/g, '').toLowerCase()}${i}@example.com`, signed_up_at: at(i < 9 ? 200 + i * 900 : 9000 + i * 400) });
     }
-    return { me: state.me, orders: today.concat(history), waitlist: wl, generated_at: now.toISOString() };
+    // Testing costs (2026-12-15): a few live test calls + staging runs over the last week.
+    const tAt = (h) => new Date(now - h * 36e5).toISOString();
+    const testing = { live: [{ at: tAt(30), usd: 1.42, estimated: false }, { at: tAt(31), usd: 0.6, estimated: true }],
+      staging: [2, 5, 26, 50, 75, 120].map((h, i) => ({ at: tAt(h), usd: [0.9, 1.1, 2.3, 1.7, 0.8, 1.6][i], estimated: i === 3 })) };
+    return { me: state.me, orders: today.concat(history), waitlist: wl, testing, generated_at: now.toISOString() };
   }
 
   boot();
