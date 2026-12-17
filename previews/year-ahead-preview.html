@@ -85,14 +85,13 @@
   .year-label { display:flex; align-items:center; gap:10px; font-family:var(--serif); font-size:clamp(22px,5.6vw,26px); font-weight:400; color:var(--text-dark); line-height:1.25; }
   .reflect-input.year-word { font-family:var(--serif); font-size:24px; font-style:normal; min-height:0; resize:none; text-align:center; letter-spacing:0.02em; }
   .reflect-input.year-word::placeholder { font-family:var(--sans); font-size:15px; }
-  .year-info-btn { width:26px; height:26px; flex-shrink:0; border-radius:50%; border:1.5px solid #DAAC55; background:rgba(252,229,179,0.55); color:#A87F22; font-family:var(--serif); font-size:16px; font-style:italic; font-weight:600; line-height:1; cursor:pointer; padding:0; display:inline-flex; align-items:center; justify-content:center; }
-  .year-info-btn[aria-expanded="true"] { background:#DAAC55; color:#fff; }
-  .year-info { position:relative; background:rgba(255,255,255,0.86); border:1px solid rgba(218,172,85,0.45); border-radius:14px; padding:18px 20px 16px; box-shadow:0 6px 24px rgba(38,50,82,0.10); }
+  .year-more { align-self:center; margin:-4px 0 0; padding:6px 4px; background:none; border:none; font-family:var(--sans); font-size:14px; font-weight:600; letter-spacing:0.02em; color:#A87F22; text-decoration:underline; text-underline-offset:3px; cursor:pointer; }
+  .year-more:focus-visible { outline:2px solid #DAAC55; outline-offset:2px; border-radius:4px; }
+  .year-info { position:relative; text-align:left; background:rgba(255,255,255,0.86); border:1px solid rgba(218,172,85,0.45); border-radius:14px; padding:18px 20px 16px; box-shadow:0 6px 24px rgba(38,50,82,0.10); }
   .year-info[hidden] { display:none; }
   .year-info-title { font-family:var(--serif); font-size:21px; font-style:italic; color:var(--text-dark); margin:0 28px 10px 0; line-height:1.3; }
   .year-info-sub { font-family:var(--sans); font-size:11px; font-weight:600; letter-spacing:0.14em; text-transform:uppercase; color:var(--gold); margin:16px 0 8px; }
   .year-info p { font-family:var(--sans); font-size:15px; font-weight:400; line-height:1.65; color:var(--text-mid); margin:0 0 10px; }
-  .year-info-close { position:absolute; top:10px; right:12px; width:30px; height:30px; border:none; background:none; font-size:22px; line-height:1; color:var(--text-soft); cursor:pointer; }
   /* Practice exercise (question 3, 2026-12-04): Yes / No thanks. */
   .exercise-choice { display:flex; gap:10px; flex-wrap:wrap; }
   .exercise-btn { font-family:var(--sans); font-size:14px; font-weight:600; letter-spacing:0.02em; padding:10px 24px; border-radius:999px; border:1px solid rgba(218,172,85,0.75); background:rgba(252,229,179,0.55); color:var(--text-dark); cursor:pointer; transition:background 200ms ease, opacity 200ms ease; }
@@ -402,16 +401,16 @@
           <textarea class="reflect-input" data-q="5" placeholder="This year, I want…" aria-label="What I want this year" rows="4"></textarea>
         </div>
         <div class="year-q">
-          <div class="year-label">Word of the Year <button type="button" class="year-info-btn" aria-label="What is a Word of the Year?" aria-expanded="false" aria-controls="year-info">i</button></div>
+          <div class="year-label">Word of the Year</div>
+          <textarea class="reflect-input year-word" data-q="6" placeholder="My word" aria-label="My word of the year" rows="1" maxlength="40"></textarea>
+          <button type="button" class="year-more" aria-expanded="false" aria-controls="year-info">Learn more</button>
           <div class="year-info" id="year-info" role="note" hidden>
-            <button type="button" class="year-info-close" aria-label="Close">×</button>
             <div class="year-info-title">Simple to choose. Profound to live.</div>
             <p>One word serves as an intention, a reminder and a nudge throughout your year. It will stretch you and steady you. Practicing it can change your perspective, your choices and your life.</p>
             <div class="year-info-sub">Finding yours</div>
             <p>Listen to your heart. What does it desire? Which word arises that feels like a “Yes!”?</p>
             <p>Imagine looking back at the end of 2027. What will you have experienced or embodied that feels deeply satisfying?</p>
           </div>
-          <textarea class="reflect-input year-word" data-q="6" placeholder="My word" aria-label="My word of the year" rows="1" maxlength="40"></textarea>
         </div>
       </div>
 
@@ -459,14 +458,17 @@
   outer.addEventListener('touchend',e=>{ if(multi){ if(e.touches.length===0) multi=false; return; } if(window.visualViewport&&window.visualViewport.scale>1.05) return; const dx=e.changedTouches[0].clientX-sx; if(Math.abs(dx)>36) move(dx<0?1:-1); },{passive:true});
   document.addEventListener('keydown',e=>{ if(/^(TEXTAREA|INPUT)$/.test(e.target.tagName)) return; if(e.key==='ArrowRight'||e.key==='ArrowDown') move(1); if(e.key==='ArrowLeft'||e.key==='ArrowUp') move(-1); });
   go(0);
-  // Word of the Year ⓘ: opens/closes Brooke's explainer (works without saving).
+  // Word of the Year "Learn more" (2026-12-17, Brooke): opens/closes her
+  // explainer below the word box (works without saving).
   (function(){
-    var btn=document.querySelector('.year-info-btn'), box=document.getElementById('year-info');
+    var btn=document.querySelector('.year-more'), box=document.getElementById('year-info');
     if(!btn||!box) return;
-    function set(open){ box.hidden=!open; btn.setAttribute('aria-expanded',open?'true':'false'); }
-    btn.addEventListener('click',function(){ set(box.hidden); });
-    var close=box.querySelector('.year-info-close');
-    if(close) close.addEventListener('click',function(){ set(false); btn.focus(); });
+    btn.addEventListener('click',function(){
+      var open=box.hidden;
+      box.hidden=!open;
+      btn.setAttribute('aria-expanded',open?'true':'false');
+      btn.textContent=open?'Show less':'Learn more';
+    });
   })();
 </script>
 
