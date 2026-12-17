@@ -77,6 +77,8 @@
     waitlistQ: '', waitlistShown: CONFIG.WAITLIST_PAGE,
     signin: { email: '', error: '', expired: false, cooldown: 0, feedback: '' },
     demo: null,
+    busyAction: null,           // order page button being saved (2026-12-17)
+    actionError: '',
   };
   let sb = null;
   let refreshTimer = null;
@@ -246,6 +248,10 @@
       const r = o.reactions || {};
       if (r.hearts && r.hearts.length) ev.push({ at: r.hearts.map((h) => h.at).sort().pop(), text: `${n} hearted ${plural(r.hearts.length, 'slide', 'slides')}` });
       if (r.answers && r.answers.length) ev.push({ at: r.answers.map((a) => a.at).sort().pop(), text: `${n} answered the reflection questions` });
+      // Email sequence (2026-12-17).
+      const ci = o.checkin;
+      if (ci && ci.at) ev.push({ at: ci.at, text: ci.answer === 'love' ? `${n} said they love their guide` : ci.answer === 'taking_in' ? `${n} is still taking their guide in` : `${n} said the guide doesn’t quite feel like them` });
+      if (o.testimonial) ev.push({ at: o.testimonial.at, text: `${n} wrote a testimonial` });
     });
     return ev.filter((e) => e.at && toDate(e.at) <= now).sort((a, b) => toDate(b.at) - toDate(a.at)).slice(0, 8);
   }
@@ -563,7 +569,6 @@
           <span class="mg-soon">Coming soon</span>
           <button type="button" class="mg-btn mg-btn--soon" disabled>Resend guide email</button>
           <button type="button" class="mg-btn mg-btn--soon" disabled>Write the guide again</button>
-          <button type="button" class="mg-btn mg-btn--soon" disabled>Mark as handled</button>
           <button type="button" class="mg-btn mg-btn--soon" disabled>Open payment in Stripe</button>
         </div>
       </section>
@@ -573,13 +578,16 @@
           <section class="mg-card mg-card--raised" style="display:grid;gap:16px" aria-labelledby="h-tl"><h2 class="mg-h2" id="h-tl">What happened</h2>${timeline(o, now)}</section>
           <section class="mg-card mg-card--raised" style="display:grid;gap:20px" aria-labelledby="h-told">
             <h2 class="mg-h2" id="h-told">What ${esc(n)} told us</h2>
+            ${state.actionError ? `<p class="mg-small" role="alert"><strong>${esc(state.actionError)}</strong></p>` : ''}
             ${reactions}
             ${exerciseBlock(o, n, now)}
             <div class="mg-placeholder">
-              <div class="mg-section__head"><span class="mg-label">Day 5 check-in</span><span class="mg-small">${ci ? fmtWhen(ci.at, now) : 'Arrives with the email sequence'}</span></div>
+              <div class="mg-section__head"><span class="mg-label">Day 5 check-in</span><span class="mg-small">${ci && ci.at ? fmtWhen(ci.at, now) : ''}</span></div>
               <div class="mg-opts">${optLabels.map(([k, l]) => `<span class="${ci && ci.answer === k ? 'is-picked' : ''}">${ci && ci.answer === k ? '✓ ' : ''}${l}</span>`).join('')}</div>
-              <p class="mg-small">${ci && ci.answer === 'not_me' ? `${esc(n)} picked this one, so the order is in Needs attention. Refresh and refund requests will show here too.` : 'If they pick the last one, they’ll appear in Needs attention so you can reach out. Testimonials and refresh or refund requests will show here too.'}</p>
+              ${checkinNote(o, n, now)}
             </div>
+            ${refreshBlock(o, n, now)}
+            ${testimonialBlock(o, n, now)}
           </section>
           <section class="mg-card mg-card--raised" style="display:grid;gap:12px" aria-labelledby="h-em">
             <h2 class="mg-h2" id="h-em">Emails to ${esc(n)}</h2>
@@ -587,7 +595,8 @@
               <span><span class="mg-emails__name">${e.type === 'order_confirmation' ? 'Order confirmation' : e.type === 'guide_ready' ? 'Your guide is ready' : esc(MAIL_LABELS[e.type] || e.label || e.type)}</span><span class="mg-sub">${fmtWhen(e.sent_at, now)}</span></span>
               ${e.status === 'failed' ? `<span class="mg-mail mg-mail--failed">${ico('x')}Didn’t send</span>` : `<span class="mg-mail mg-mail--sent">${ico('check')}Sent</span>`}
             </li>`).join('') || '<li><span class="mg-small">No emails yet.</span></li>'}
-            ${o.guide ? `<li><span><span class="mg-emails__name">Day 5 check-in · Day 14 reflection</span><span class="mg-sub">The follow-up emails</span></span><span class="mg-small">Coming soon</span></li>` : ''}</ul>
+</ul>
+            ${followupStatus(o, n, now)}
             <p class="mg-small">We don’t track whether emails are opened. That’s part of the privacy promise in every guide email.</p>
           </section>
         </div>
@@ -617,6 +626,99 @@
         </aside>
       </div>
     </div>`;
+  }
+
+  // ── Email sequence on the order page (2026-12-17) ──────────────────────
+  // Buttons send { action, intake_id } to admin-dashboard, then reload.
+  const seqBtn = (o, action, label, primary) => `<button type="button" class="mg-btn ${primary ? 'mg-btn--primary' : 'mg-btn--secondary'}" data-action="seq" data-value="${action}" data-intake="${esc(o.intake_id || '')}"${state.busyAction ? ' disabled' : ''}>${state.busyAction === action ? 'Saving…' : label}</button>`;
+  const SHARE = { first_name: 'OK to share with their first name', anonymous: 'OK to share anonymously', private: 'Please keep it private' };
+
+  function checkinNote(o, n, now) {
+    const ci = o.checkin;
+    if (!ci) {
+      if (!o.sequence) return '<p class="mg-small">This order isn’t in the follow-up emails (it came before they started, or it isn’t Lift Light).</p>';
+      return `<p class="mg-small">No answer yet. If ${esc(n)} picks the last one, the order shows up in Needs attention.</p>`;
+    }
+    if (ci.answer === 'love') return `<p class="mg-small">${esc(n)} loves it.${o.testimonial ? '' : ' They haven’t written a testimonial yet.'}</p>`;
+    if (ci.answer === 'taking_in') return `<p class="mg-small">${esc(n)} is still taking it in. No more asks; the Day 14 email still goes out.</p>`;
+    if (ci.resolved) return `<p class="mg-small">${esc(n)} said it doesn’t quite feel like them.${ci.handled_at ? ` Marked handled ${fmtWhen(ci.handled_at, now)}.` : ' Resolved.'}</p>`;
+    return `<p class="mg-small">${esc(n)} said it doesn’t quite feel like them, so the order is in Needs attention and their follow-up emails are on hold. Reach out, then mark it handled.</p>
+      <div>${seqBtn(o, 'checkin_handled', 'Mark as handled', true)}</div>`;
+  }
+
+  function refreshBlock(o, n, now) {
+    const rr = o.refresh_request;
+    if (!rr) return '';
+    const bits = [];
+    if (rr.details_changed) bits.push('They changed their birth details');
+    if (rr.birth_time_unknown) bits.push('They’re not sure of their birth time');
+    return `<div class="mg-quote">
+      <span class="mg-quote__q">${rr.choice === 'refund' ? 'Asked for a refund' : 'Asked for a refresh'} · ${fmtWhen(rr.at, now)}${rr.handled_at ? ' · handled' : ''}</span>
+      ${rr.what_didnt_land ? `<p class="mg-quote__a">“${esc(rr.what_didnt_land)}”</p>` : '<p class="mg-small">They didn’t say what didn’t land.</p>'}
+      ${bits.length ? `<p class="mg-small">${esc(bits.join(' · '))}</p>` : ''}
+    </div>`;
+  }
+
+  function testimonialBlock(o, n, now) {
+    const t = o.testimonial;
+    if (!t) return '';
+    return `<div style="display:grid;gap:10px">
+      <div class="mg-section__head"><span class="mg-label">Testimonial</span><span class="mg-small">${fmtWhen(t.at, now)}</span></div>
+      <div class="mg-quote"><span class="mg-quote__q">What the guide got right</span><p class="mg-quote__a">“${esc(t.got_right)}”</p></div>
+      ${t.anything_else ? `<div class="mg-quote"><span class="mg-quote__q">Anything else</span><p class="mg-quote__a">“${esc(t.anything_else)}”</p></div>` : ''}
+      <p class="mg-small"><strong>${esc(SHARE[t.share_permission] || t.share_permission)}.</strong> ${t.reviewed_at ? `Reviewed ${fmtWhen(t.reviewed_at, now)}.` : 'Not reviewed yet.'}</p>
+      ${t.reviewed_at ? '' : `<div>${seqBtn(o, 'testimonial_reviewed', 'Mark reviewed', false)}</div>`}
+    </div>`;
+  }
+
+  function followupStatus(o, n, now) {
+    const s = o.sequence;
+    if (!s) return '';
+    if (s.bounced_at) {
+      return `<p class="mg-small"><strong>Emails stopped.</strong> ${s.bounced_reason === 'complaint' ? `${esc(n)} marked one of our emails as spam` : `${esc(n)}’s email address bounced`} (${fmtWhen(s.bounced_at, now)}), so nothing more goes to it.</p>`;
+    }
+    const line = s.paused_at
+      ? `<strong>Follow-up emails paused</strong> since ${fmtWhen(s.paused_at, now)}. Any email more than 3 days past due while paused is skipped.`
+      : s.unsubscribed_at
+        ? `${esc(n)} unsubscribed from the follow-up emails.`
+        : `Follow-up emails are on. Pause them while you’re helping ${esc(n)} with something.`;
+    return `<div style="display:grid;gap:10px"><p class="mg-small">${line}</p>
+      ${s.unsubscribed_at && !s.paused_at ? '' : `<div>${s.paused_at ? seqBtn(o, 'resume_emails', 'Resume emails', true) : seqBtn(o, 'pause_emails', 'Pause follow-up emails', false)}</div>`}</div>`;
+  }
+
+  async function seqAction(action, intakeId) {
+    if (state.busyAction) return;
+    state.busyAction = action; state.actionError = ''; render();
+    try {
+      if (state.demo) {
+        demoAction(action, intakeId);
+      } else {
+        const { data: { session } } = await sb.auth.getSession();
+        if (!session) { state.busyAction = null; state.screen = 'signin'; render({ moveFocus: true }); return; }
+        const res = await fetch(`${CONFIG.SUPABASE_URL}/functions/v1/${CONFIG.FUNCTION}`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${session.access_token}`, apikey: CONFIG.SUPABASE_ANON_KEY, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action, intake_id: intakeId }),
+        });
+        if (!res.ok) { let m = ''; try { m = (await res.json()).error; } catch (e) { /* not json */ } throw new Error(m || 'save ' + res.status); }
+        await load();
+      }
+    } catch (err) {
+      console.warn('dashboard action failed:', err);
+      state.actionError = 'That didn’t save. Please try again.';
+    }
+    state.busyAction = null; render();
+  }
+
+  // Demo mode: change the fake order in place.
+  function demoAction(action, intakeId) {
+    const o = state.orders.find((x) => x.intake_id === intakeId);
+    if (!o) return;
+    const t = new Date().toISOString();
+    if (action === 'testimonial_reviewed' && o.testimonial) o.testimonial.reviewed_at = t;
+    if (action === 'checkin_handled' && o.checkin) { o.checkin.resolved = true; o.checkin.handled_at = t; }
+    if (action === 'pause_emails' && o.sequence) o.sequence.paused_at = t;
+    if (action === 'resume_emails' && o.sequence) o.sequence.paused_at = null;
   }
 
   // ── Guide viewer (read-only; reactions can't be added from here) ──────
@@ -897,6 +999,25 @@
   }
 
   // ── Feedback ──────────────────────────────────────────────────────────
+  // Testimonials from the Day 5 check-in (2026-12-17). New ones first; Brooke
+  // marks each reviewed before anything is published.
+  function testimonialsCard(now) {
+    const list = state.orders.filter((o) => o.testimonial)
+      .sort((a, b) => (a.testimonial.reviewed_at ? 1 : 0) - (b.testimonial.reviewed_at ? 1 : 0) || toDate(b.testimonial.at) - toDate(a.testimonial.at));
+    const fresh = list.filter((o) => !o.testimonial.reviewed_at).length;
+    return `<section class="mg-card mg-card--raised" style="display:grid;gap:16px" aria-labelledby="h-tm"><h2 class="mg-h2" id="h-tm">Testimonials${fresh ? ` · ${fresh} new` : ''}</h2>
+      ${list.length ? list.map((o) => { const t = o.testimonial; return `<div style="display:grid;gap:8px">
+          <div class="mg-quote">
+            <span class="mg-quote__q"><a href="${orderHref(o)}" style="color:var(--ink);font-weight:700">${esc(o.name)}</a> · ${fmtWhen(t.at, now)} · ${esc(SHARE[t.share_permission] || t.share_permission)}</span>
+            <p class="mg-quote__a">“${esc(t.got_right)}”</p>
+            ${t.anything_else ? `<p class="mg-small">${esc(t.anything_else)}</p>` : ''}
+          </div>
+          <div>${t.reviewed_at ? `<span class="mg-small">Reviewed ${fmtWhen(t.reviewed_at, now)}</span>` : seqBtn(o, 'testimonial_reviewed', 'Mark reviewed', false)}</div>
+        </div>`; }).join('')
+        : '<p class="mg-small">No testimonials yet. They come from people who pick “I love it” on the Day 5 check-in email.</p>'}
+    </section>`;
+  }
+
   function viewFeedback(now) {
     const answers = [];
     const slideCount = {};
@@ -925,6 +1046,7 @@
         <p class="mg-lede">${readers ? `${readers} of ${plural(delivered, 'guide', 'guides')} have reactions so far: ${plural(heartTotal, 'heart', 'hearts')} and ${plural(answers.length, 'reflection answer', 'reflection answers')}.` : 'No reactions yet. Hearts and reflection answers show up here as people read their guides.'}</p></div>
       <div class="mg-cols">
         <div class="mg-col-main" style="gap:22px">
+          ${testimonialsCard(now)}
           <section class="mg-card mg-card--raised" style="display:grid;gap:16px" aria-labelledby="h-fa"><h2 class="mg-h2" id="h-fa">Reflection answers</h2>
             ${answers.length ? answers.map(({ o, a }) => `<div class="mg-quote">
                 <span class="mg-quote__q"><a href="${orderHref(o)}" style="color:var(--ink);font-weight:700">${esc(o.name)}</a> · ${esc(a.question || 'Reflection ' + a.q)}${a.at ? ' · ' + fmtWhen(a.at, now) : ''}</span>
@@ -1151,6 +1273,7 @@
     if (a === 'confirm-signin') confirmSignin();
     if (a === 'viewmode') { state.viewMode = t.dataset.value === 'text' ? 'text' : 'preview'; render(); }
     if (a === 'expand') { const o = state.orders.find((x) => x.order_number === t.dataset.order); if (o && o.guide && o.guide.url) openExpanded(o); }
+    if (a === 'seq' && t.dataset.intake) seqAction(t.dataset.value, t.dataset.intake);
     if (a === 'slide') {
       const label = t.getAttribute('aria-label');
       state.slideAt[t.dataset.order] = Number(t.dataset.value) || 0;
@@ -1374,6 +1497,8 @@
         birth: { date: `19${80 + (seq % 18)}-0${1 + (seq % 9)}-1${seq % 9}`, time: seq % 4 === 0 ? null : `0${5 + (seq % 4)}:${10 + (seq % 49)}`, city: c[0], country: c[1] },
         recent_roles: roles[seq % roles.length],
         job: null, guide: null, emails: [], reactions: { hearts: [], answers: [] }, checkin: o.checkin || null,
+        intake_id: `demo-${seq}`, testimonial: o.testimonial || null, refresh_request: o.refresh_request || null,
+        sequence: prod === 'lift-light' && kind !== 'pending' ? Object.assign({ paused_at: null, bounced_at: null, bounced_reason: null, unsubscribed_at: null }, o.sequence || {}) : null,
       };
       if (kind === 'pending') return rec;
       rec.emails.push({ type: 'order_confirmation', sent_at: t(0.2), status: 'sent' });
@@ -1414,7 +1539,16 @@
       const prod = daysAgo > 7 ? 'launch-light' : (rand() < 0.75 ? 'lift-light' : 'launch-light');
       const m = sinceMidnight + (daysAgo - 1) * 1440 + 60 + rand() * 1300;
       const o = { took: rand() < 0.25 ? 23 + Math.floor(rand() * 5) : null, react: rand() < 0.5 ? [3, 7, 11] : null };
-      if (i === 2 && kind === 'attention') o.checkin = { answer: 'not_me', at: at(sinceMidnight + 60) };
+      if (i === 2 && kind === 'attention') {
+        o.checkin = { answer: 'not_me', at: at(sinceMidnight + 60), resolved: false };
+        o.refresh_request = { choice: 'refresh', what_didnt_land: 'The part about leading teams. I mostly work on my own.', details_changed: true, birth_time_unknown: false, at: at(sinceMidnight + 55), handled_at: null };
+      }
+      // Email sequence examples (2026-12-17): a love + testimonial, a reviewed one, taking it in, paused, bounced.
+      if (i === 3) { o.checkin = { answer: 'love', at: at(sinceMidnight + 300) }; o.testimonial = { got_right: 'It named the way I quietly hold a team together. I read slide 7 three times.', anything_else: 'I sent it to my sister the same day.', share_permission: 'first_name', at: at(sinceMidnight + 296), reviewed_at: null }; }
+      if (i === 5) { o.checkin = { answer: 'love', at: at(sinceMidnight + 1500) }; o.testimonial = { got_right: 'How specific it was. It felt written by someone who knows me.', anything_else: null, share_permission: 'anonymous', at: at(sinceMidnight + 1496), reviewed_at: at(sinceMidnight + 900) }; }
+      if (i === 6) o.checkin = { answer: 'taking_in', at: at(sinceMidnight + 2000) };
+      if (i === 7) o.sequence = { paused_at: at(sinceMidnight + 700) };
+      if (i === 8) o.sequence = { bounced_at: at(sinceMidnight + 2500), bounced_reason: 'bounce' };
       history.push(order(nm, nm.toLowerCase().replace(/\s+/, '.') + '@gmail.com', prod, m, 'delivered', o));
     }
     // One refunded order (2026-12-04) so the Refunded tag and filter show in the demo.
