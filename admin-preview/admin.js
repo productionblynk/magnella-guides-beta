@@ -545,7 +545,7 @@
     const metaBits = [esc(o.email), `Bought ${esc(fmtLongDay(o.paid_at))} at ${fmtTime(o.paid_at)}`];
     if (o.guide && o.guide.delivered_at) metaBits.push(`Guide ready in ${mins(o.paid_at, o.guide.delivered_at)} minutes`);
     if (typeof o.amount_cents === 'number') metaBits.push(`Paid ${fmtMoney(o.amount_cents)}`);
-    if (o.refunded_at) metaBits.push(`Refunded ${refundedCents(o) ? fmtMoney(refundedCents(o)) + ' ' : ''}on ${esc(fmtLongDay(o.refunded_at))}`);
+    if (o.refunded_at) metaBits.push(`Refunded ${refundedCents(o) ? fmtMoney(refundedCents(o)) + ' ' : ''}on ${esc(fmtLongDay(o.refunded_at))}${o.courtesy_refund ? ' (courtesy, guide kept)' : ''}`);
     if (o.cost && typeof o.cost.usd === 'number') metaBits.push(`Cost to make ${fmtUsd(o.cost.usd)}${j.retry_count ? ' (includes the restart)' : ''}`);
 
     const reactions = (r.answers && r.answers.length) || (r.hearts && r.hearts.length)
@@ -565,6 +565,7 @@
           ${o.guide && o.guide.url ? `<a class="mg-btn mg-btn--primary mg-btn--lg" href="${esc(o.guide.url)}" target="_blank" rel="noopener">View ${esc(n)}’s guide ↗<span class="sr-only"> (opens in a new tab)</span></a>` : ''}
           <a class="mg-btn mg-btn--secondary mg-btn--lg" href="mailto:${esc(o.email)}?subject=${encodeURIComponent('Your Magnella ' + product(o.product))}">${ico('mail')}Email ${esc(n)}</a>
         </div>
+        ${courtesyBlock(o, n)}
         <div class="mg-soonbar" role="group" aria-label="Actions coming soon">
           <span class="mg-soon">Coming soon</span>
           <button type="button" class="mg-btn mg-btn--soon" disabled>Resend guide email</button>
@@ -593,11 +594,11 @@
             <h2 class="mg-h2" id="h-em">Emails to ${esc(n)}</h2>
             <ul class="mg-emails">${(o.emails || []).slice().sort((a, b) => toDate(a.sent_at) - toDate(b.sent_at)).map((e) => `<li>
               <span><span class="mg-emails__name">${e.type === 'order_confirmation' ? 'Order confirmation' : e.type === 'guide_ready' ? 'Your guide is ready' : esc(MAIL_LABELS[e.type] || e.label || e.type)}</span><span class="mg-sub">${fmtWhen(e.sent_at, now)}</span></span>
-              ${e.status === 'failed' ? `<span class="mg-mail mg-mail--failed">${ico('x')}Didn’t send</span>` : `<span class="mg-mail mg-mail--sent">${ico('check')}Sent</span>`}
+              ${mailStatus(e)}
             </li>`).join('') || '<li><span class="mg-small">No emails yet.</span></li>'}
 </ul>
             ${followupStatus(o, n, now)}
-            <p class="mg-small">We don’t track whether emails are opened. That’s part of the privacy promise in every guide email.</p>
+            <p class="mg-small">“Delivered” means ${esc(n)}’s email provider accepted it. It can still land in a spam folder, and we don’t track whether emails are opened. That’s part of the privacy promise in every guide email.</p>
           </section>
         </div>
 
@@ -671,6 +672,34 @@
     </div>`;
   }
 
+  // Delivery per email (2026-12-17), from Resend. null = not reported (older
+  // emails, or Resend hasn't said yet) → plain "Sent".
+  const DELIVERY = {
+    delivered: ['sent', 'check', 'Delivered'],
+    delayed: ['none', 'clock', 'Delayed, still trying'],
+    bounced: ['failed', 'x', 'Bounced'],
+    complained: ['failed', 'x', 'Marked as spam'],
+    failed: ['failed', 'x', 'Didn’t deliver'],
+  };
+  function mailStatus(e) {
+    if (e.status === 'failed') return `<span class="mg-mail mg-mail--failed">${ico('x')}Didn’t send</span>`;
+    const d = DELIVERY[e.delivery];
+    if (!d) return `<span class="mg-mail mg-mail--sent">${ico('check')}Sent</span>`;
+    return `<span class="mg-mail mg-mail--${d[0]}">${ico(d[1])}${d[2]}</span>`;
+  }
+
+  // Courtesy refund (2026-12-17): a full refund takes the guide offline. If the
+  // money went back for another reason (a VIP who paid by mistake), this puts
+  // the guide back and keeps the follow-up emails going.
+  function courtesyBlock(o, n) {
+    if (!isRefunded(o)) return '';
+    return `<div class="mg-card" style="display:grid;gap:10px">
+      <p class="mg-small"><strong>Refunded in full, so ${esc(n)}’s guide is offline</strong> and the follow-up emails have stopped. If this was a courtesy refund (for example a VIP who paid by mistake), you can give the guide back. The refund stays as it is in Stripe.</p>
+      ${state.actionError ? `<p class="mg-small" role="alert"><strong>${esc(state.actionError)}</strong></p>` : ''}
+      <div>${seqBtn(o, 'keep_guide', 'Keep guide (courtesy refund)', true)}</div>
+    </div>`;
+  }
+
   function followupStatus(o, n, now) {
     const s = o.sequence;
     if (!s) return '';
@@ -719,6 +748,7 @@
     if (action === 'checkin_handled' && o.checkin) { o.checkin.resolved = true; o.checkin.handled_at = t; }
     if (action === 'pause_emails' && o.sequence) o.sequence.paused_at = t;
     if (action === 'resume_emails' && o.sequence) o.sequence.paused_at = null;
+    if (action === 'keep_guide' && o.payment_status === 'refunded') { o.payment_status = 'paid'; o.courtesy_refund = true; }
   }
 
   // ── Guide viewer (read-only; reactions can't be added from here) ──────
@@ -1556,6 +1586,10 @@
     if (history[0] && history[0].guide) { const g = toDate(history[0].guide.delivered_at).getTime(); history[0].exercise = { choice: 'yes', status: 'sent', chose_at: new Date(g + 30 * 60000).toISOString(), sent_at: new Date(g + 31 * 60000).toISOString(), title: 'Send the First Draft', detail: { title: 'Send the First Draft', time_label: 'A few minutes', growth_edge: 'Letting your voice be heard sooner', notice: 'You polish your ideas until they shine, so people usually only get the finished version.', practice: 'This week, let someone see the sketch. Put a thought that’s still taking shape in front of people whose opinion you value.', reflect_question: 'How did it feel to share it unfiltered, and what came back to you?' } }; }
     if (history[1] && history[1].guide) history[1].exercise = { choice: 'no', status: 'declined', chose_at: history[1].guide.delivered_at };
     if (history[4]) { const r = history[4]; r.amount_cents = 19900; r.payment_status = 'refunded'; r.refunded_amount_cents = 19900; r.refunded_at = new Date(toDate(r.paid_at).getTime() + 2 * 864e5 > now.getTime() ? now.getTime() - 60000 : toDate(r.paid_at).getTime() + 2 * 864e5).toISOString(); }
+    // Delivery status examples (2026-12-17): most delivered, one delayed, one spam.
+    history.forEach((h, k) => (h.emails || []).forEach((e) => { if (e.status === 'sent') e.delivery = 'delivered'; }));
+    if (history[2]) (history[2].emails || []).slice(-1).forEach((e) => { e.delivery = 'delayed'; });
+    if (history[6]) (history[6].emails || []).slice(-1).forEach((e) => { e.delivery = 'complained'; });
 
     let today = [];
     const D = 'delivered';
