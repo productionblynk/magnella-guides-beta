@@ -250,7 +250,7 @@
       if (r.answers && r.answers.length) ev.push({ at: r.answers.map((a) => a.at).sort().pop(), text: `${n} answered the reflection questions` });
       // Email sequence (2026-12-17).
       const ci = o.checkin;
-      if (ci && ci.at) ev.push({ at: ci.at, text: ci.answer === 'love' ? `${n} said they love their guide` : ci.answer === 'taking_in' ? `${n} is still taking their guide in` : `${n} said the guide doesn’t quite feel like them` });
+      if (ci && ci.at) ev.push({ at: ci.at, text: ci.answer === 'love' ? `${n} said they love their guide` : ci.answer === 'taking_in' ? `${n} is still taking their guide in` : ci.answer === 'just_ok' ? `${n} said their guide is just ok` : `${n} said the guide doesn’t quite feel like them` });
       if (o.testimonial) ev.push({ at: o.testimonial.at, text: `${n} wrote a testimonial` });
     });
     return ev.filter((e) => e.at && toDate(e.at) <= now).sort((a, b) => toDate(b.at) - toDate(a.at)).slice(0, 8);
@@ -540,7 +540,7 @@
     ((o.guide && o.guide.slides) || []).forEach((sl) => { titles[sl.n] = sl.title; });
     const slideCount = (o.guide && o.guide.slides && o.guide.slides.length) || null;
     const ci = o.checkin || null;
-    const optLabels = [['love', 'Love it'], ['taking_in', 'Still taking it in'], ['not_me', 'Doesn’t quite feel like me']];
+    const optLabels = [['love', 'I love it'], ['taking_in', 'Still taking it in'], ['just_ok', 'It’s just ok'], ['not_me', 'Some of it doesn’t feel like me']];
     const tech = state.me && state.me.technical;
     const j = o.job || {};
     const metaBits = [esc(o.email), `Bought ${esc(fmtLongDay(o.paid_at))} at ${fmtTime(o.paid_at)}`];
@@ -642,7 +642,9 @@
       return `<p class="mg-small">No answer yet. If ${esc(n)} picks the last one, the order shows up in Needs attention.</p>`;
     }
     if (ci.answer === 'love') return `<p class="mg-small">${esc(n)} loves it.${o.testimonial ? '' : ' They haven’t written a testimonial yet.'}</p>`;
-    if (ci.answer === 'taking_in') return `<p class="mg-small">${esc(n)} is still taking it in. No more asks; the Day 14 email still goes out.</p>`;
+    const note = ci.note ? `<div class="mg-quote"><span class="mg-quote__q">${ci.answer === 'just_ok' ? 'What would have made you love it?' : 'What’s still on your mind?'}${ci.note_at ? ' · ' + fmtWhen(ci.note_at, now) : ''}</span><p class="mg-quote__a">“${esc(ci.note)}”</p></div>` : '';
+    if (ci.answer === 'taking_in') return `${note}<p class="mg-small">${esc(n)} is still taking it in. No more asks; the Day 14 email still goes out.</p>`;
+    if (ci.answer === 'just_ok') return `${note}<p class="mg-small">${esc(n)} said it’s just ok${ci.note ? '' : ' and didn’t leave a note'}. Their follow-up emails carry on as normal.</p>`;
     if (ci.resolved) return `<p class="mg-small">${esc(n)} said it doesn’t quite feel like them.${ci.handled_at ? ` Marked handled ${fmtWhen(ci.handled_at, now)}.` : ' Resolved.'}</p>`;
     return `<p class="mg-small">${esc(n)} said it doesn’t quite feel like them, so the order is in Needs attention and their follow-up emails are on hold. Reach out, then mark it handled.</p>
       <div>${seqBtn(o, 'checkin_handled', 'Mark as handled', true)}</div>`;
@@ -1050,7 +1052,7 @@
   }
 
   // Day 5 check-in answers in one place (2026-12-18, Brooke couldn't find them).
-  const CHECKIN_LABEL = { love: 'Love it', taking_in: 'Still taking it in', not_me: 'Doesn’t quite feel like me' };
+  const CHECKIN_LABEL = { love: 'I love it', taking_in: 'Still taking it in', just_ok: 'It’s just ok', not_me: 'Some of it doesn’t feel like me' };
   function checkinsCard(now) {
     const list = state.orders.filter((o) => o.checkin && o.checkin.at).sort((a, b) => toDate(b.checkin.at) - toDate(a.checkin.at));
     const count = (k) => list.filter((o) => o.checkin.answer === k).length;
@@ -1058,9 +1060,9 @@
       ${list.length ? `<div class="mg-opts">${Object.entries(CHECKIN_LABEL).map(([k, l]) => `<span class="${count(k) ? 'is-picked' : ''}">${l} · ${count(k)}</span>`).join('')}</div>
         <ul class="mg-emails">${list.map((o) => { const c = o.checkin; const open = c.answer === 'not_me' && !c.resolved; return `<li>
           <span><a class="mg-emails__name" href="${orderHref(o)}" style="color:var(--ink)">${esc(o.name)}</a><span class="mg-sub">${fmtWhen(c.at, now)}</span></span>
-          <span class="mg-small">${open ? '<strong>' : ''}${CHECKIN_LABEL[c.answer] || esc(c.answer)}${open ? ' · needs a reply</strong>' : ''}</span>
+          <span class="mg-small">${open ? '<strong>' : ''}${CHECKIN_LABEL[c.answer] || esc(c.answer)}${open ? ' · needs a reply</strong>' : ''}${c.note ? `<br>“${esc(c.note.length > 90 ? c.note.slice(0, 88) + '…' : c.note)}”` : ''}</span>
         </li>`; }).join('')}</ul>`
-        : '<p class="mg-small">No answers yet. These come from the three buttons in the Day 5 check-in email.</p>'}
+        : '<p class="mg-small">No answers yet. These come from the four buttons in the Day 5 check-in email.</p>'}
     </section>`;
   }
 
@@ -1595,7 +1597,8 @@
       if (i === 5) { o.checkin = { answer: 'love', at: at(sinceMidnight + 1500) }; o.testimonial = { got_right: 'How specific it was. It felt written by someone who knows me.', anything_else: null, share_permission: 'anonymous', at: at(sinceMidnight + 1496), reviewed_at: at(sinceMidnight + 900) }; }
       if (i === 6) o.checkin = { answer: 'taking_in', at: at(sinceMidnight + 2000) };
       if (i === 9) o.checkin = { answer: 'love', at: at(sinceMidnight + 2900) };
-      if (i === 10) o.checkin = { answer: 'taking_in', at: at(sinceMidnight + 3400) };
+      if (i === 10) o.checkin = { answer: 'taking_in', at: at(sinceMidnight + 3400), note: 'Slide 9 about rest. I keep coming back to it.', note_at: at(sinceMidnight + 3398) };
+      if (i === 12) o.checkin = { answer: 'just_ok', at: at(sinceMidnight + 3600), note: 'More about my work life. It felt general in places.', note_at: at(sinceMidnight + 3597) };
       if (i === 11) o.checkin = { answer: 'not_me', at: at(sinceMidnight + 4100), resolved: true, handled_at: at(sinceMidnight + 3900) };
       if (i === 13) o.checkin = { answer: 'love', at: at(sinceMidnight + 4700) };
       if (i === 7) o.sequence = { paused_at: at(sinceMidnight + 700) };
