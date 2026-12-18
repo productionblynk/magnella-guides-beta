@@ -85,9 +85,13 @@
   .year-label { display:flex; align-items:center; gap:10px; font-family:var(--serif); font-size:clamp(22px,5.6vw,26px); font-weight:400; color:var(--text-dark); line-height:1.25; }
   .reflect-input.year-word { font-family:var(--serif); font-size:24px; font-style:normal; min-height:0; resize:none; text-align:center; letter-spacing:0.02em; }
   .reflect-input.year-word::placeholder { font-family:var(--sans); font-size:15px; }
-  .year-more { align-self:center; margin:-4px 0 0; padding:6px 4px; background:none; border:none; font-family:var(--sans); font-size:14px; font-weight:600; letter-spacing:0.02em; color:#A87F22; text-decoration:underline; text-underline-offset:3px; cursor:pointer; }
-  .year-more:focus-visible { outline:2px solid #DAAC55; outline-offset:2px; border-radius:4px; }
-  .year-info { position:relative; text-align:left; background:rgba(255,255,255,0.86); border:1px solid rgba(218,172,85,0.45); border-radius:14px; padding:18px 20px 16px; box-shadow:0 6px 24px rgba(38,50,82,0.10); }
+  .year-more { -webkit-appearance:none; appearance:none; align-self:center; display:inline-flex; align-items:center; gap:7px; margin:-2px 0 0; padding:9px 16px 9px 18px; border-radius:999px; background:rgba(252,229,179,0.6); border:1px solid rgba(218,172,85,0.45); font-family:var(--sans); font-size:14px; font-weight:600; letter-spacing:0.01em; color:#A87F22; cursor:pointer; -webkit-tap-highlight-color:transparent; transition:background 180ms ease, border-color 180ms ease; }
+  .year-more:hover, .year-more[aria-expanded="true"] { background:rgba(252,229,179,0.95); border-color:rgba(218,172,85,0.75); }
+  .year-more:focus-visible { outline:2px solid #DAAC55; outline-offset:3px; }
+  .year-chev { width:15px; height:15px; flex-shrink:0; transition:transform 260ms ease; }
+  .year-more[aria-expanded="true"] .year-chev { transform:rotate(180deg); }
+  @media (prefers-reduced-motion: reduce) { .year-more, .year-chev { transition:none; } }
+  .year-info { position:relative; text-align:left; background:rgba(255,255,255,0.86); border:1px solid rgba(218,172,85,0.45); border-radius:14px; padding:18px 20px 16px; }
   .year-info[hidden] { display:none; }
   .year-info-title { font-family:var(--serif); font-size:21px; font-style:italic; color:var(--text-dark); margin:0 28px 10px 0; line-height:1.3; }
   .year-info-sub { font-family:var(--sans); font-size:11px; font-weight:600; letter-spacing:0.14em; text-transform:uppercase; color:var(--gold); margin:16px 0 8px; }
@@ -395,15 +399,18 @@
       <!-- YEAR AHEAD (2026-12-16, Brooke). Answers save as question_index 5 + 6. -->
       <div class="slide slide-reflection slide-year" data-accent="sun" style="--am: #A87F22; --ab: rgba(252,229,179,0.85); --ft: rgba(252,229,179,0.90); --fb: rgba(163,182,237,0.45); --fbr: rgba(252,229,179,0.30); --ftl: rgba(163,182,237,0.20);">
         <div class="slide-eyebrow">The Year Ahead</div>
-        <div class="reflect-intro">Name what you want, then choose a word to carry with you.</div>
         <div class="year-q">
           <div class="year-label">What I Want This Year</div>
           <textarea class="reflect-input" data-q="5" placeholder="This year, I want…" aria-label="What I want this year" rows="4"></textarea>
+          <button type="button" class="year-more" aria-expanded="false" aria-controls="want-info"><span>How do I name what I want?</span><svg class="year-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <div class="year-info" id="want-info" role="note" hidden>
+            <p>[Brooke’s text for “What I Want This Year” goes here.]</p>
+          </div>
         </div>
         <div class="year-q">
           <div class="year-label">Word of the Year</div>
           <textarea class="reflect-input year-word" data-q="6" placeholder="My word" aria-label="My word of the year" rows="1" maxlength="40"></textarea>
-          <button type="button" class="year-more" aria-expanded="false" aria-controls="year-info">Learn more</button>
+          <button type="button" class="year-more" aria-expanded="false" aria-controls="year-info"><span>How do I choose my word?</span><svg class="year-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           <div class="year-info" id="year-info" role="note" hidden>
             <div class="year-info-title">Simple to choose. Profound to live.</div>
             <p>One word serves as an intention, a reminder and a nudge throughout your year. It will stretch you and steady you. Practicing it can change your perspective, your choices and your life.</p>
@@ -458,18 +465,17 @@
   outer.addEventListener('touchend',e=>{ if(multi){ if(e.touches.length===0) multi=false; return; } if(window.visualViewport&&window.visualViewport.scale>1.05) return; const dx=e.changedTouches[0].clientX-sx; if(Math.abs(dx)>36) move(dx<0?1:-1); },{passive:true});
   document.addEventListener('keydown',e=>{ if(/^(TEXTAREA|INPUT)$/.test(e.target.tagName)) return; if(e.key==='ArrowRight'||e.key==='ArrowDown') move(1); if(e.key==='ArrowLeft'||e.key==='ArrowUp') move(-1); });
   go(0);
-  // Word of the Year "Learn more" (2026-12-17, Brooke): opens/closes her
-  // explainer below the word box (works without saving).
-  (function(){
-    var btn=document.querySelector('.year-more'), box=document.getElementById('year-info');
-    if(!btn||!box) return;
+  // Year-ahead pills (2026-12-18, Brooke): each opens/closes the explainer
+  // below its answer box (works without saving).
+  document.querySelectorAll('.year-more').forEach(function(btn){
+    var box=document.getElementById(btn.getAttribute('aria-controls'));
+    if(!box) return;
     btn.addEventListener('click',function(){
       var open=box.hidden;
       box.hidden=!open;
       btn.setAttribute('aria-expanded',open?'true':'false');
-      btn.textContent=open?'Show less':'Learn more';
     });
-  })();
+  });
 </script>
 
 <script>
