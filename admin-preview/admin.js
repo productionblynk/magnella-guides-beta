@@ -372,6 +372,7 @@
           <section class="mg-card" aria-labelledby="h-feed">
             <h2 class="mg-h3" id="h-feed" style="margin-bottom:8px">Recent activity</h2>
             ${feed.length ? `<ul class="mg-feed">${feed.map((e) => `<li><span>${esc(e.text)}</span><time datetime="${esc(e.at)}">${fmtWhen(e.at, now)}</time></li>`).join('')}</ul>` : '<p class="mg-small">Nothing yet today.</p>'}
+            ${state.orders.some((o) => o.checkin) ? `<p class="mg-small" style="margin-top:10px"><a href="#/feedback" style="color:var(--ink);font-weight:700">See Day 5 check-in answers →</a></p>` : ''}
           </section>
           ${ms ? `<section class="mg-milestone"><div class="mg-eyebrow">A small milestone</div><p class="mg-milestone__big">${esc(ms.big)}</p><p class="mg-small" style="color:var(--ink)">${esc(ms.small)}</p></section>` : ''}
           <section class="mg-card mg-card--dashed">
@@ -582,7 +583,7 @@
             ${state.actionError ? `<p class="mg-small" role="alert"><strong>${esc(state.actionError)}</strong></p>` : ''}
             ${reactions}
             ${exerciseBlock(o, n, now)}
-            <div class="mg-placeholder">
+            <div style="display:grid;gap:10px">
               <div class="mg-section__head"><span class="mg-label">Day 5 check-in</span><span class="mg-small">${ci && ci.at ? fmtWhen(ci.at, now) : ''}</span></div>
               <div class="mg-opts">${optLabels.map(([k, l]) => `<span class="${ci && ci.answer === k ? 'is-picked' : ''}">${ci && ci.answer === k ? '✓ ' : ''}${l}</span>`).join('')}</div>
               ${checkinNote(o, n, now)}
@@ -1048,6 +1049,21 @@
     </section>`;
   }
 
+  // Day 5 check-in answers in one place (2026-12-18, Brooke couldn't find them).
+  const CHECKIN_LABEL = { love: 'Love it', taking_in: 'Still taking it in', not_me: 'Doesn’t quite feel like me' };
+  function checkinsCard(now) {
+    const list = state.orders.filter((o) => o.checkin && o.checkin.at).sort((a, b) => toDate(b.checkin.at) - toDate(a.checkin.at));
+    const count = (k) => list.filter((o) => o.checkin.answer === k).length;
+    return `<section class="mg-card mg-card--raised" style="display:grid;gap:16px" aria-labelledby="h-ci"><h2 class="mg-h2" id="h-ci">Day 5 check-ins</h2>
+      ${list.length ? `<div class="mg-opts">${Object.entries(CHECKIN_LABEL).map(([k, l]) => `<span class="${count(k) ? 'is-picked' : ''}">${l} · ${count(k)}</span>`).join('')}</div>
+        <ul class="mg-emails">${list.map((o) => { const c = o.checkin; const open = c.answer === 'not_me' && !c.resolved; return `<li>
+          <span><a class="mg-emails__name" href="${orderHref(o)}" style="color:var(--ink)">${esc(o.name)}</a><span class="mg-sub">${fmtWhen(c.at, now)}</span></span>
+          <span class="mg-small">${open ? '<strong>' : ''}${CHECKIN_LABEL[c.answer] || esc(c.answer)}${open ? ' · needs a reply</strong>' : ''}</span>
+        </li>`; }).join('')}</ul>`
+        : '<p class="mg-small">No answers yet. These come from the three buttons in the Day 5 check-in email.</p>'}
+    </section>`;
+  }
+
   function viewFeedback(now) {
     const answers = [];
     const slideCount = {};
@@ -1076,6 +1092,7 @@
         <p class="mg-lede">${readers ? `${readers} of ${plural(delivered, 'guide', 'guides')} have reactions so far: ${plural(heartTotal, 'heart', 'hearts')} and ${plural(answers.length, 'reflection answer', 'reflection answers')}.` : 'No reactions yet. Hearts and reflection answers show up here as people read their guides.'}</p></div>
       <div class="mg-cols">
         <div class="mg-col-main" style="gap:22px">
+          ${checkinsCard(now)}
           ${testimonialsCard(now)}
           <section class="mg-card mg-card--raised" style="display:grid;gap:16px" aria-labelledby="h-fa"><h2 class="mg-h2" id="h-fa">Reflection answers</h2>
             ${answers.length ? answers.map(({ o, a }) => `<div class="mg-quote">
@@ -1577,6 +1594,10 @@
       if (i === 3) { o.checkin = { answer: 'love', at: at(sinceMidnight + 300) }; o.testimonial = { got_right: 'It named the way I quietly hold a team together. I read slide 7 three times.', anything_else: 'I sent it to my sister the same day.', share_permission: 'first_name', at: at(sinceMidnight + 296), reviewed_at: null }; }
       if (i === 5) { o.checkin = { answer: 'love', at: at(sinceMidnight + 1500) }; o.testimonial = { got_right: 'How specific it was. It felt written by someone who knows me.', anything_else: null, share_permission: 'anonymous', at: at(sinceMidnight + 1496), reviewed_at: at(sinceMidnight + 900) }; }
       if (i === 6) o.checkin = { answer: 'taking_in', at: at(sinceMidnight + 2000) };
+      if (i === 9) o.checkin = { answer: 'love', at: at(sinceMidnight + 2900) };
+      if (i === 10) o.checkin = { answer: 'taking_in', at: at(sinceMidnight + 3400) };
+      if (i === 11) o.checkin = { answer: 'not_me', at: at(sinceMidnight + 4100), resolved: true, handled_at: at(sinceMidnight + 3900) };
+      if (i === 13) o.checkin = { answer: 'love', at: at(sinceMidnight + 4700) };
       if (i === 7) o.sequence = { paused_at: at(sinceMidnight + 700) };
       if (i === 8) o.sequence = { bounced_at: at(sinceMidnight + 2500), bounced_reason: 'bounce' };
       history.push(order(nm, nm.toLowerCase().replace(/\s+/, '.') + '@gmail.com', prod, m, 'delivered', o));
