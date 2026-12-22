@@ -501,3 +501,10 @@ a.mg-stat:hover { border-color: var(--gold-line); background: #FFFDF8; }
   .mg-dialog__bar { height: 56px; padding: 0 12px; background: var(--ink); }
 }
 .mg-rowlink { cursor: pointer; }
+
+/* Slide notes (2026-12-22) */
+.mg-notes { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.mg-notes li { display: grid; gap: 6px; padding: 12px 14px; border-radius: 12px; background: var(--gold-wash); }
+.mg-notes__top { font-size: 14px; color: var(--ink); }
+.mg-notes__tag { display: inline-block; margin-left: 4px; padding: 2px 10px; border-radius: 999px; border: 1px solid rgba(168, 127, 34, 0.45); font-size: 12.5px; font-weight: 600; color: var(--ink); background: #fff; }
+.mg-notes__tag--attn { border-color: rgba(162, 70, 62, 0.4); color: var(--error); }
