@@ -167,13 +167,21 @@
   .notes-sheet.is-open { transform:translateY(0); visibility:visible; transition:transform 280ms cubic-bezier(.4,0,.2,1); }
   .notes-sheet:focus { outline:none; }
   .notes-grab { width:38px; height:4px; border-radius:2px; background:rgba(218,172,85,0.45); margin:0 auto 14px; }
-  .notes-eyebrow { font-family:var(--sans); font-size:11px; font-weight:700; letter-spacing:0.16em; text-transform:uppercase; color:#A87F22; margin-bottom:6px; }
-  .notes-title { font-family:var(--serif); font-size:21px; font-weight:400; line-height:1.25; color:var(--text-dark); margin-bottom:16px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
-  .notes-chips { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:16px; }
-  .notes-chip { font-family:var(--sans); font-size:14px; font-weight:600; padding:9px 16px; border-radius:999px; border:1px solid rgba(218,172,85,0.55); background:#FFFFFF; color:var(--text-dark); cursor:pointer; -webkit-tap-highlight-color:transparent; transition:background 180ms ease; }
-  .notes-chip[aria-pressed="true"] { background:rgba(218,172,85,0.85); border-color:rgba(138,100,24,0.6); color:#0D1423; }
-  .notes-chip:focus { outline:none; }
-  .notes-chip:focus-visible { box-shadow:0 0 0 2px rgba(218,172,85,0.55); }
+  .notes-context { font-family:var(--sans); font-size:12.5px; line-height:1.4; color:var(--text-soft); margin-bottom:6px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .notes-h { font-family:var(--serif); font-size:24px; font-weight:500; line-height:1.2; color:#273152; margin:14px 0 10px; }
+  .notes-opts { display:flex; flex-direction:column; gap:10px; }
+  .notes-opt { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; text-align:left; padding:14px 16px 14px 18px; border-radius:14px; border:1px solid #E2DDD2; background:#FFFFFF; color:#273152; font-family:var(--sans); font-size:16px; font-weight:500; line-height:1.3; cursor:pointer; -webkit-tap-highlight-color:transparent; transition:background 180ms ease, color 180ms ease, border-color 180ms ease; }
+  .notes-opt[aria-pressed="true"] { background:#273152; border-color:#273152; color:#FFFFFF; }
+  .notes-mark { flex-shrink:0; width:22px; height:22px; border:1.5px solid #BDB6A8; background:transparent; display:flex; align-items:center; justify-content:center; }
+  .notes-mark--radio { border-radius:50%; }
+  .notes-mark--check { border-radius:5px; }
+  .notes-mark::after { content:''; display:none; background:#DAAC55; }
+  .notes-mark--radio::after { width:10px; height:10px; border-radius:50%; }
+  .notes-mark--check::after { width:10px; height:10px; border-radius:2px; }
+  .notes-opt[aria-pressed="true"] .notes-mark { background:#FCE5B3; border-color:#FCE5B3; }
+  .notes-opt[aria-pressed="true"] .notes-mark::after { display:block; }
+  .notes-opt:focus { outline:none; }
+  .notes-opt:focus-visible { box-shadow:0 0 0 2px rgba(218,172,85,0.75); }
   .notes-text { width:100%; min-height:96px; padding:10px 12px; border:1px solid rgba(218,172,85,0.55); border-radius:10px; background:#FFFFFF; font-family:var(--sans); font-size:16px; line-height:1.5; color:var(--text-dark); resize:vertical; }
   .notes-text:focus { outline:none; border-color:rgba(138,100,24,0.7); }
   .notes-text::placeholder { color:var(--text-soft); }
@@ -545,13 +553,16 @@
       }
     }
     // ---- Slide notes (2026-12-22) ----
-    var REACTIONS = [['thats_me', 'That’s me'], ['still_reflecting', 'Still reflecting'], ['doesnt_fit', 'Doesn’t fit']];
+    // Wording from Brooke's mockup (docs/brooke-slide-notes-mockup-2026-12-15.png).
+    var REACTIONS = [['thats_me', 'That’s me'], ['still_reflecting', 'Still reflecting on it'], ['doesnt_fit', 'Doesn’t quite fit']];
+    var INTENTS = [['explore', 'Explore this more'], ['take_action', 'Try taking some action']];
     var PEN_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z M13.5 6.5l4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     var NOTES_SAVED_LINE = 'Saved automatically · Private to your guide';
     var notes = {};            // slide index -> { reaction, note }
     var sheet = null, backdrop = null, curIdx = null, noteTimer = null, lastFocus = null;
 
-    function hasNote(n){ return !!(n && (n.reaction || (n.note && n.note.trim()))); }
+    function blankNote(){ return { reaction: null, explore: false, take_action: false, note: '' }; }
+    function hasNote(n){ return !!(n && (n.reaction || n.explore || n.take_action || (n.note && n.note.trim()))); }
     function updateNoteBtn(idx){
       var btn = document.querySelector('.note-btn[data-slide-idx="' + idx + '"]');
       if (!btn) return;
@@ -584,29 +595,41 @@
       sheet.className = 'notes-sheet';
       sheet.setAttribute('role', 'dialog');
       sheet.setAttribute('aria-modal', 'true');
-      sheet.setAttribute('aria-labelledby', 'notes-title');
+      sheet.setAttribute('aria-label', 'My notes on this slide');
       sheet.tabIndex = -1;
-      var chips = REACTIONS.map(function(r){ return '<button type="button" class="notes-chip" data-reaction="' + r[0] + '" aria-pressed="false">' + r[1] + '</button>'; }).join('');
+      var opt = function(kind, key, label){ return '<button type="button" class="notes-opt" data-' + kind + '="' + key + '" aria-pressed="false"><span>' + label + '</span><span class="notes-mark notes-mark--' + (kind === 'reaction' ? 'radio' : 'check') + '" aria-hidden="true"></span></button>'; };
       sheet.innerHTML = '<div class="notes-grab" aria-hidden="true"></div>'
-        + '<div class="notes-eyebrow">My notes</div>'
-        + '<div class="notes-title" id="notes-title"></div>'
-        + '<div class="notes-chips" role="group" aria-label="How does this slide feel?">' + chips + '</div>'
-        + '<textarea class="notes-text" rows="4" aria-label="Your notes on this slide" placeholder="Anything you want to remember about this…"></textarea>'
+        + '<div class="notes-context" id="notes-title"></div>'
+        + '<div class="notes-h" id="notes-h-take">My take</div>'
+        + '<div class="notes-opts" role="group" aria-labelledby="notes-h-take">' + REACTIONS.map(function(r){ return opt('reaction', r[0], r[1]); }).join('') + '</div>'
+        + '<div class="notes-h" id="notes-h-like">I think I’d like to…</div>'
+        + '<div class="notes-opts" role="group" aria-labelledby="notes-h-like">' + INTENTS.map(function(r){ return opt('intent', r[0], r[1]); }).join('') + '</div>'
+        + '<label class="notes-h" for="notes-text" style="display:block">My notes</label>'
+        + '<textarea class="notes-text" id="notes-text" rows="4" placeholder="A thought, a memory, a question…"></textarea>'
         + '<div class="notes-foot"><span class="notes-status" aria-live="polite"></span><button type="button" class="notes-done">Done</button></div>';
       shell.appendChild(backdrop);
       shell.appendChild(sheet);
-      var cs = sheet.querySelectorAll('.notes-chip');
-      for (var i = 0; i < cs.length; i++) cs[i].addEventListener('click', function(ev){
+      var rs = sheet.querySelectorAll('[data-reaction]');
+      for (var i = 0; i < rs.length; i++) rs[i].addEventListener('click', function(ev){
         var r = ev.currentTarget.getAttribute('data-reaction');
-        var n = notes[curIdx] || { reaction: null, note: '' };
-        n.reaction = n.reaction === r ? null : r;
+        var n = notes[curIdx] || blankNote();
+        n.reaction = n.reaction === r ? null : r;   // tap again to clear
+        notes[curIdx] = n;
+        paintChips();
+        saveNote(curIdx);
+      });
+      var is = sheet.querySelectorAll('[data-intent]');
+      for (var j = 0; j < is.length; j++) is[j].addEventListener('click', function(ev){
+        var k = ev.currentTarget.getAttribute('data-intent');
+        var n = notes[curIdx] || blankNote();
+        n[k] = !n[k];
         notes[curIdx] = n;
         paintChips();
         saveNote(curIdx);
       });
       var ta = sheet.querySelector('.notes-text');
       ta.addEventListener('input', function(){
-        var n = notes[curIdx] || { reaction: null, note: '' };
+        var n = notes[curIdx] || blankNote();
         n.note = ta.value;
         notes[curIdx] = n;
         if (noteTimer) clearTimeout(noteTimer);
@@ -622,9 +645,11 @@
       }, true);
     }
     function paintChips(){
-      var n = notes[curIdx] || {};
-      var cs = sheet.querySelectorAll('.notes-chip');
-      for (var i = 0; i < cs.length; i++) cs[i].setAttribute('aria-pressed', cs[i].getAttribute('data-reaction') === n.reaction ? 'true' : 'false');
+      var n = notes[curIdx] || blankNote();
+      var rs = sheet.querySelectorAll('[data-reaction]');
+      for (var i = 0; i < rs.length; i++) rs[i].setAttribute('aria-pressed', rs[i].getAttribute('data-reaction') === n.reaction ? 'true' : 'false');
+      var is = sheet.querySelectorAll('[data-intent]');
+      for (var j = 0; j < is.length; j++) is[j].setAttribute('aria-pressed', n[is[j].getAttribute('data-intent')] ? 'true' : 'false');
     }
     function setStatus(t){ sheet.querySelector('.notes-status').textContent = t; }
     function openNotes(idx, slide){
@@ -632,7 +657,7 @@
       curIdx = idx;
       lastFocus = document.activeElement;
       var h = slide.querySelector('.slide-headline');
-      sheet.querySelector('.notes-title').textContent = h ? h.textContent.trim() : '';
+      sheet.querySelector('.notes-context').textContent = h ? h.textContent.trim() : '';
       sheet.querySelector('.notes-text').value = (notes[idx] && notes[idx].note) || '';
       paintChips();
       setStatus(NOTES_SAVED_LINE);
@@ -650,12 +675,12 @@
       if (lastFocus && lastFocus.focus) lastFocus.focus();
     }
     function saveNote(idx){
-      var n = notes[idx] || { reaction: null, note: '' };
+      var n = notes[idx] || blankNote();
       updateNoteBtn(idx);
       fetch(SAVE_URL, {
         method: 'POST',
         headers: HEADERS,
-        body: JSON.stringify({ type: 'slide_note', report_id: REPORT_ID, slide_index: idx, reaction: n.reaction || null, note: n.note || '' })
+        body: JSON.stringify({ type: 'slide_note', report_id: REPORT_ID, slide_index: idx, reaction: n.reaction || null, explore: !!n.explore, take_action: !!n.take_action, note: n.note || '' })
       }).then(function(r){
         if (!r.ok) throw new Error('bad status ' + r.status);
         if (sheet && curIdx === idx) setStatus('Saved · Private to your guide');
@@ -667,7 +692,7 @@
     function applyNotes(list){
       for (var i = 0; i < list.length; i++) {
         var n = list[i];
-        notes[n.slide_index] = { reaction: n.reaction || null, note: n.note || '' };
+        notes[n.slide_index] = { reaction: n.reaction || null, explore: !!n.explore, take_action: !!n.take_action, note: n.note || '' };
         updateNoteBtn(n.slide_index);
       }
     }
