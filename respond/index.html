@@ -44,6 +44,10 @@
   /* 2026-12-18 */
   label.q { font-size:16px; font-weight:500; margin-top:20px; }
   label.q em { font-family:'Cormorant Garamond',Georgia,serif; font-size:19px; font-style:italic; font-weight:500; }
+  /* 2026-12-22 (Brooke): tells people their tap already counted. */
+  .saved { display:flex; align-items:center; justify-content:center; gap:8px; margin:0 auto 14px; padding:10px 16px; border-radius:999px; width:fit-content; max-width:100%;
+           background:var(--gold-soft); border:1px solid rgba(218,172,85,0.45); color:var(--navy); font-size:14px; font-weight:500; text-align:center; }
+  .saved svg { flex:none; }
   .opt-tag { font-size:13px; font-weight:400; color:var(--mute); }
   textarea.short { min-height:70px; }
   .choices { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:6px; }
@@ -55,6 +59,7 @@
 <body>
 <div class="wrap">
   <p class="brand">Magnella</p>
+  <p class="saved" id="savedNote" role="status" hidden><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#A87F22" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Got it, thank you! Your answer is saved.</p>
 
   <div class="card" id="loading"><p class="center mute">One moment…</p></div>
 
@@ -183,7 +188,12 @@
   const $ = (id) => document.getElementById(id);
   const views = ['loading', 'vProblem', 'vLove', 'vThanks', 'vStill', 'vJustOk', 'vNoted', 'vNotQuite', 'vOnIt', 'vClosed', 'vUnsub'];
   const ANSWERS = ['love', 'still_taking_in', 'just_ok', 'not_quite'];
-  const show = (id) => views.forEach((v) => { $(v).hidden = v !== id; });
+  // The answer is saved before these screens show, so say so (2026-12-22).
+  const SAVED_VIEWS = ['vLove', 'vStill', 'vJustOk', 'vNotQuite', 'vClosed'];
+  const show = (id) => {
+    views.forEach((v) => { $(v).hidden = v !== id; });
+    $('savedNote').hidden = !SAVED_VIEWS.includes(id);
+  };
   const problem = (msg) => { $('problemMsg').textContent = msg || 'Something went wrong. Just reply to the email and Brooke will help personally.'; show('vProblem'); };
 
   async function call(payload) {
