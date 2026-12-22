@@ -248,6 +248,7 @@
       const r = o.reactions || {};
       if (r.hearts && r.hearts.length) ev.push({ at: r.hearts.map((h) => h.at).sort().pop(), text: `${n} hearted ${plural(r.hearts.length, 'slide', 'slides')}` });
       if (r.answers && r.answers.length) ev.push({ at: r.answers.map((a) => a.at).sort().pop(), text: `${n} answered the reflection questions` });
+      if (r.notes && r.notes.length) ev.push({ at: r.notes.map((x) => x.at).sort().pop(), text: `${n} left notes on ${plural(r.notes.length, 'slide', 'slides')}` });
       // Email sequence (2026-12-17).
       const ci = o.checkin;
       if (ci && ci.at) ev.push({ at: ci.at, text: ci.answer === 'love' ? `${n} said they love their guide` : ci.answer === 'taking_in' ? `${n} is still taking their guide in` : ci.answer === 'just_ok' ? `${n} said their guide is just ok` : `${n} said the guide doesn’t quite feel like them` });
@@ -484,8 +485,8 @@
     const ready = emailOf(o, 'guide_ready');
     if (ready) add(ready.sent_at, ready.status === 'failed' ? '“Your guide is ready” email didn’t send' : '“Your guide is ready” email sent', ready.status === 'failed' ? 'The guide itself is fine. Resending is coming soon; for now, email the link yourself.' : `Delivered to ${o.email}`, ready.status === 'failed' ? 'bad' : 'ok');
     const r = o.reactions || {};
-    const reactAt = [].concat((r.hearts || []).map((h) => h.at), (r.answers || []).map((a) => a.at)).filter(Boolean).sort()[0];
-    if (reactAt) add(reactAt, `${first(o.name)} left reactions in the guide`, [r.hearts && r.hearts.length ? plural(r.hearts.length, 'heart', 'hearts') : '', r.answers && r.answers.length ? plural(r.answers.length, 'reflection answer', 'reflection answers') : ''].filter(Boolean).join(', '));
+    const reactAt = [].concat((r.hearts || []).map((h) => h.at), (r.answers || []).map((a) => a.at), (r.notes || []).map((x) => x.at)).filter(Boolean).sort()[0];
+    if (reactAt) add(reactAt, `${first(o.name)} left reactions in the guide`, [r.hearts && r.hearts.length ? plural(r.hearts.length, 'heart', 'hearts') : '', r.answers && r.answers.length ? plural(r.answers.length, 'reflection answer', 'reflection answers') : '', r.notes && r.notes.length ? plural(r.notes.length, 'slide note', 'slide notes') : ''].filter(Boolean).join(', '));
     const x = o.exercise;
     if (x && x.choice === 'yes') {
       add(x.chose_at, `${first(o.name)} asked for a practice exercise`, '', 'ok');
@@ -549,8 +550,10 @@
     if (o.refunded_at) metaBits.push(`Refunded ${refundedCents(o) ? fmtMoney(refundedCents(o)) + ' ' : ''}on ${esc(fmtLongDay(o.refunded_at))}${o.courtesy_refund ? ' (courtesy, guide kept)' : ''}`);
     if (o.cost && typeof o.cost.usd === 'number') metaBits.push(`Cost to make ${fmtUsd(o.cost.usd)}${j.retry_count ? ' (includes the restart)' : ''}`);
 
-    const reactions = (r.answers && r.answers.length) || (r.hearts && r.hearts.length)
-      ? `${r.answers && r.answers.length ? `<div style="display:grid;gap:14px"><div class="mg-label">Reflection answers</div>${r.answers.slice().sort((a, b) => a.q - b.q).map((a) => `
+    const notesHtml = r.notes && r.notes.length ? `<div style="display:grid;gap:10px"><div class="mg-label">Slide notes · ${r.notes.length}</div>
+          ${slideNotesList(r.notes.map((x) => ({ x, o: null })), () => titles)}</div>` : '';
+    const reactions = (r.answers && r.answers.length) || (r.hearts && r.hearts.length) || notesHtml
+      ? `${notesHtml}${r.answers && r.answers.length ? `<div style="display:grid;gap:14px"><div class="mg-label">Reflection answers</div>${r.answers.slice().sort((a, b) => a.q - b.q).map((a) => `
           <div class="mg-quote"><span class="mg-quote__q">${esc(a.question || 'Reflection ' + a.q)}</span><p class="mg-quote__a">“${esc(a.text)}”</p></div>`).join('')}</div>` : ''}
          ${r.hearts && r.hearts.length ? `<div style="display:grid;gap:10px"><div class="mg-label">Slides ${esc(n)} hearted · ${r.hearts.length}${slideCount ? ' of ' + slideCount : ''}</div>
           <ul class="mg-hearts">${r.hearts.slice().sort((a, b) => a.slide - b.slide).map((h) => `<li><svg viewBox="0 0 24 24" aria-hidden="true">${P.heart}</svg><span><strong>Slide ${h.slide}</strong>${titles[h.slide] ? ' · ' + esc(titles[h.slide]) : ''}</span></li>`).join('')}</ul></div>` : ''}`
@@ -839,7 +842,7 @@
   }
   function previewDoc(html, url) {
     const lock = `<base href="${esc(url)}"><script>(function(){var f=window.fetch;window.fetch=function(u){try{if(String(u).indexOf('save-feedback')!==-1){return Promise.resolve(new Response('{"ok":true}',{status:200,headers:{'Content-Type':'application/json'}}));}}catch(e){}return f.apply(this,arguments);};})();<\/script>`
-      + '<style>.heart-btn,.reflect-input{pointer-events:none!important}.reflect-input{caret-color:transparent}</style>';
+      + '<style>.heart-btn,.note-btn,.reflect-input{pointer-events:none!important}.reflect-input{caret-color:transparent}</style>';
     return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => m + lock) : lock + html;
   }
   function makeGuideFrame(o, w, h) {
@@ -1066,11 +1069,33 @@
     </section>`;
   }
 
+  // Slide notes (2026-12-22, Brooke's mockup): one reaction + a note per slide.
+  const NOTE_REACTION = { thats_me: 'That’s me', still_reflecting: 'Still reflecting', doesnt_fit: 'Doesn’t fit' };
+  function slideNotesList(list, titles) {
+    return `<ul class="mg-notes">${list.map(({ x, o }) => `<li>
+        <div class="mg-notes__top">${o ? `<a href="${orderHref(o)}" style="color:var(--ink);font-weight:700">${esc(o.name)}</a> · ` : ''}<strong>Slide ${x.slide}</strong>${titles(o)[x.slide] ? ' · ' + esc(titles(o)[x.slide]) : ''}${x.reaction ? ` <span class="mg-notes__tag${x.reaction === 'doesnt_fit' ? ' mg-notes__tag--attn' : ''}">${esc(NOTE_REACTION[x.reaction] || x.reaction)}</span>` : ''}</div>
+        ${x.note ? `<p class="mg-quote__a">“${esc(x.note)}”</p>` : ''}</li>`).join('')}</ul>`;
+  }
+  function slideNotesCard(now) {
+    const all = [];
+    state.orders.forEach((o) => ((o.reactions && o.reactions.notes) || []).forEach((x) => all.push({ o, x })));
+    const counts = { thats_me: 0, still_reflecting: 0, doesnt_fit: 0 };
+    all.forEach(({ x }) => { if (counts[x.reaction] != null) counts[x.reaction] += 1; });
+    all.sort((a, b) => toDate(b.x.at) - toDate(a.x.at));
+    const titlesOf = (o) => { const t = {}; ((o && o.guide && o.guide.slides) || []).forEach((s) => { t[s.n] = s.title; }); return t; };
+    return `<section class="mg-card mg-card--raised" style="display:grid;gap:16px" aria-labelledby="h-fn"><h2 class="mg-h2" id="h-fn">Slide notes</h2>
+      ${all.length ? `<p class="mg-small">${Object.keys(counts).map((k) => `${NOTE_REACTION[k]} · ${counts[k]}`).join('&nbsp;&nbsp;·&nbsp;&nbsp;')}</p>
+        ${slideNotesList(all.slice(0, 30), titlesOf)}${all.length > 30 ? `<p class="mg-small">Showing the newest 30 of ${all.length}. Open an order to see all of its notes.</p>` : ''}`
+        : '<p class="mg-small">No slide notes yet. When people tap “My notes” on a slide, their reaction and note show up here.</p>'}
+    </section>`;
+  }
+
   function viewFeedback(now) {
     const answers = [];
     const slideCount = {};
     const byPos = {};
     let heartTotal = 0;
+    const noteTotal = state.orders.reduce((t, o) => t + ((o.reactions && o.reactions.notes) || []).length, 0);
     state.orders.forEach((o) => {
       const r = o.reactions || {};
       (r.answers || []).forEach((a) => answers.push({ o, a }));
@@ -1087,15 +1112,16 @@
     const topTitles = Object.values(slideCount).sort((a, b) => b.count - a.count).slice(0, 10);
     const positions = Object.entries(byPos).map(([n, c]) => ({ n: Number(n), c })).sort((a, b) => b.c - a.c).slice(0, 8);
     const maxPos = positions.length ? positions[0].c : 1;
-    const readers = new Set(state.orders.filter((o) => o.reactions && ((o.reactions.hearts || []).length || (o.reactions.answers || []).length)).map((o) => o.order_number)).size;
+    const readers = new Set(state.orders.filter((o) => o.reactions && ((o.reactions.hearts || []).length || (o.reactions.answers || []).length || (o.reactions.notes || []).length)).map((o) => o.order_number)).size;
     const delivered = state.orders.filter((o) => o.guide).length;
     return `<div class="mg-wrap">
       <div class="mg-head"><h1 class="mg-h1" tabindex="-1">Feedback</h1>
-        <p class="mg-lede">${readers ? `${readers} of ${plural(delivered, 'guide', 'guides')} have reactions so far: ${plural(heartTotal, 'heart', 'hearts')} and ${plural(answers.length, 'reflection answer', 'reflection answers')}.` : 'No reactions yet. Hearts and reflection answers show up here as people read their guides.'}</p></div>
+        <p class="mg-lede">${readers ? `${readers} of ${plural(delivered, 'guide', 'guides')} have reactions so far: ${plural(heartTotal, 'heart', 'hearts')}, ${plural(answers.length, 'reflection answer', 'reflection answers')} and ${plural(noteTotal, 'slide note', 'slide notes')}.` : 'No reactions yet. Hearts, slide notes and reflection answers show up here as people read their guides.'}</p></div>
       <div class="mg-cols">
         <div class="mg-col-main" style="gap:22px">
           ${checkinsCard(now)}
           ${testimonialsCard(now)}
+          ${slideNotesCard(now)}
           <section class="mg-card mg-card--raised" style="display:grid;gap:16px" aria-labelledby="h-fa"><h2 class="mg-h2" id="h-fa">Reflection answers</h2>
             ${answers.length ? answers.map(({ o, a }) => `<div class="mg-quote">
                 <span class="mg-quote__q"><a href="${orderHref(o)}" style="color:var(--ink);font-weight:700">${esc(o.name)}</a> · ${esc(a.question || 'Reflection ' + a.q)}${a.at ? ' · ' + fmtWhen(a.at, now) : ''}</span>
@@ -1545,7 +1571,7 @@
         stripe_session_id: `cs_test_${Math.random().toString(36).slice(2, 12)}`,
         birth: { date: `19${80 + (seq % 18)}-0${1 + (seq % 9)}-1${seq % 9}`, time: seq % 4 === 0 ? null : `0${5 + (seq % 4)}:${10 + (seq % 49)}`, city: c[0], country: c[1] },
         recent_roles: roles[seq % roles.length],
-        job: null, guide: null, emails: [], reactions: { hearts: [], answers: [] }, checkin: o.checkin || null,
+        job: null, guide: null, emails: [], reactions: { hearts: [], answers: [], notes: [] }, checkin: o.checkin || null,
         intake_id: `demo-${seq}`, testimonial: o.testimonial || null, refresh_request: o.refresh_request || null,
         sequence: prod === 'lift-light' && kind !== 'pending' ? Object.assign({ paused_at: null, bounced_at: null, bounced_reason: null, unsubscribed_at: null }, o.sequence || {}) : null,
       };
@@ -1574,6 +1600,7 @@
       if (o.react && took + 20 < minsAgo) {
         rec.reactions.hearts = o.react.map((n, i) => ({ slide: n, at: t(took + 20 + i) }));
         if (o.answers) rec.reactions.answers = o.answers.map((text, i) => ({ q: i + 1, question: questions[i], text, at: t(took + 24 + i) }));
+        if (o.notes) rec.reactions.notes = o.notes.map((x, i) => ({ slide: x[0], reaction: x[1], note: x[2] || null, at: t(took + 22 + i) }));
       }
       return rec;
     }
@@ -1624,7 +1651,7 @@
       today = [
         order('Sam Patel', 'sam.patel@outlook.com', L, 1, 'starting'),
         order('Anna Reyes', 'anna.reyes@gmail.com', L, 7, 'writing'),
-        order('Maya Chen', 'mayachen@icloud.com', L, todayMins(36, max), D, { took: 13, react: [2, 6, 9] }),
+        order('Maya Chen', 'mayachen@icloud.com', L, todayMins(36, max), D, { took: 13, react: [2, 6, 9], notes: [[6, 'thats_me', 'This is exactly how I work. Saving this for my review.'], [9, 'still_reflecting', null], [11, 'doesnt_fit', 'Not sure about the part on teams. I work alone.']] }),
         order('Diego Luna', 'diego@lunastudio.co', N, 19, 'retrying'),
         order('Sarah Mitchell', 'sarah.mitchell@gmail.com', L, calm ? 14 : 48, calm ? 'editing' : 'slow'),
         order('James Okafor', 'j.okafor@yahoo.com', N, todayMins(95, max), calm ? D : 'failed'),
@@ -1633,7 +1660,7 @@
         order('Hannah Brooks', 'hbrooks@proton.me', L, todayMins(231, max), D, { took: 26, retries: 1, react: [3, 7, 11], answers: ['That I don’t have to be the loudest to lead. I’ve been apologising for that for years.', 'Ask for the operations director role before someone else names it.', 'Read slide 7 again on Monday morning.'] }),
         order('Olivia Grant', 'olivia.grant@gmail.com', N, todayMins(268, max), D, { took: 12 }),
         order('Ruth Adeyemi', 'ruth.a@gmail.com', L, todayMins(302, max), 'pending'),
-        order('Chloe Park', 'chloe.park@hey.com', L, todayMins(331, max), D, { took: 14, react: [5] }),
+        order('Chloe Park', 'chloe.park@hey.com', L, todayMins(331, max), D, { took: 14, react: [5], notes: [[5, 'thats_me', null]] }),
       ];
     } else if (kind === 'busy') {
       const first = ['Ava', 'Ben', 'Cora', 'Dev', 'Esme', 'Finn', 'Gia', 'Hugo', 'Isla', 'Jude', 'Kai', 'Luz', 'Milo', 'Nia', 'Omar', 'Pia', 'Quinn', 'Rosa', 'Sol', 'Tara', 'Uma', 'Vik', 'Wren', 'Xan', 'Yuki', 'Zoe', 'Abe', 'Bly', 'Cam', 'Dia'];
