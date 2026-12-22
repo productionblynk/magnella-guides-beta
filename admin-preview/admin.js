@@ -1070,23 +1070,25 @@
   }
 
   // Slide notes (2026-12-22, Brooke's mockup): one reaction + a note per slide.
-  const NOTE_REACTION = { thats_me: 'That’s me', still_reflecting: 'Still reflecting', doesnt_fit: 'Doesn’t fit' };
+  const NOTE_REACTION = { thats_me: 'That’s me', still_reflecting: 'Still reflecting on it', doesnt_fit: 'Doesn’t quite fit' };
+  const NOTE_INTENT = { explore: 'Wants to explore this more', take_action: 'Wants to take action' };
   function slideNotesList(list, titles) {
     return `<ul class="mg-notes">${list.map(({ x, o }) => `<li>
-        <div class="mg-notes__top">${o ? `<a href="${orderHref(o)}" style="color:var(--ink);font-weight:700">${esc(o.name)}</a> · ` : ''}<strong>Slide ${x.slide}</strong>${titles(o)[x.slide] ? ' · ' + esc(titles(o)[x.slide]) : ''}${x.reaction ? ` <span class="mg-notes__tag${x.reaction === 'doesnt_fit' ? ' mg-notes__tag--attn' : ''}">${esc(NOTE_REACTION[x.reaction] || x.reaction)}</span>` : ''}</div>
+        <div class="mg-notes__top">${o ? `<a href="${orderHref(o)}" style="color:var(--ink);font-weight:700">${esc(o.name)}</a> · ` : ''}<strong>Slide ${x.slide}</strong>${titles(o)[x.slide] ? ' · ' + esc(titles(o)[x.slide]) : ''}${x.reaction ? ` <span class="mg-notes__tag${x.reaction === 'doesnt_fit' ? ' mg-notes__tag--attn' : ''}">${esc(NOTE_REACTION[x.reaction] || x.reaction)}</span>` : ''}${Object.keys(NOTE_INTENT).filter((k) => x[k]).map((k) => ` <span class="mg-notes__tag mg-notes__tag--soft">${NOTE_INTENT[k]}</span>`).join('')}</div>
         ${x.note ? `<p class="mg-quote__a">“${esc(x.note)}”</p>` : ''}</li>`).join('')}</ul>`;
   }
   function slideNotesCard(now) {
     const all = [];
     state.orders.forEach((o) => ((o.reactions && o.reactions.notes) || []).forEach((x) => all.push({ o, x })));
     const counts = { thats_me: 0, still_reflecting: 0, doesnt_fit: 0 };
-    all.forEach(({ x }) => { if (counts[x.reaction] != null) counts[x.reaction] += 1; });
+    const wants = { explore: 0, take_action: 0 };
+    all.forEach(({ x }) => { if (counts[x.reaction] != null) counts[x.reaction] += 1; Object.keys(wants).forEach((k) => { if (x[k]) wants[k] += 1; }); });
     all.sort((a, b) => toDate(b.x.at) - toDate(a.x.at));
     const titlesOf = (o) => { const t = {}; ((o && o.guide && o.guide.slides) || []).forEach((s) => { t[s.n] = s.title; }); return t; };
     return `<section class="mg-card mg-card--raised" style="display:grid;gap:16px" aria-labelledby="h-fn"><h2 class="mg-h2" id="h-fn">Slide notes</h2>
-      ${all.length ? `<p class="mg-small">${Object.keys(counts).map((k) => `${NOTE_REACTION[k]} · ${counts[k]}`).join('&nbsp;&nbsp;·&nbsp;&nbsp;')}</p>
+      ${all.length ? `<p class="mg-small"><strong>My take:</strong> ${Object.keys(counts).map((k) => `${NOTE_REACTION[k]} · ${counts[k]}`).join('&nbsp;&nbsp;·&nbsp;&nbsp;')}<br><strong>I’d like to:</strong> Explore this more · ${wants.explore}&nbsp;&nbsp;·&nbsp;&nbsp;Try taking some action · ${wants.take_action}</p>
         ${slideNotesList(all.slice(0, 30), titlesOf)}${all.length > 30 ? `<p class="mg-small">Showing the newest 30 of ${all.length}. Open an order to see all of its notes.</p>` : ''}`
-        : '<p class="mg-small">No slide notes yet. When people tap “My notes” on a slide, their reaction and note show up here.</p>'}
+        : '<p class="mg-small">No slide notes yet. When people tap “My notes” on a slide, their take, what they’d like to do and their note show up here.</p>'}
     </section>`;
   }
 
@@ -1600,7 +1602,7 @@
       if (o.react && took + 20 < minsAgo) {
         rec.reactions.hearts = o.react.map((n, i) => ({ slide: n, at: t(took + 20 + i) }));
         if (o.answers) rec.reactions.answers = o.answers.map((text, i) => ({ q: i + 1, question: questions[i], text, at: t(took + 24 + i) }));
-        if (o.notes) rec.reactions.notes = o.notes.map((x, i) => ({ slide: x[0], reaction: x[1], note: x[2] || null, at: t(took + 22 + i) }));
+        if (o.notes) rec.reactions.notes = o.notes.map((x, i) => ({ slide: x[0], reaction: x[1], note: x[2] || null, explore: !!x[3], take_action: !!x[4], at: t(took + 22 + i) }));
       }
       return rec;
     }
@@ -1651,7 +1653,7 @@
       today = [
         order('Sam Patel', 'sam.patel@outlook.com', L, 1, 'starting'),
         order('Anna Reyes', 'anna.reyes@gmail.com', L, 7, 'writing'),
-        order('Maya Chen', 'mayachen@icloud.com', L, todayMins(36, max), D, { took: 13, react: [2, 6, 9], notes: [[6, 'thats_me', 'This is exactly how I work. Saving this for my review.'], [9, 'still_reflecting', null], [11, 'doesnt_fit', 'Not sure about the part on teams. I work alone.']] }),
+        order('Maya Chen', 'mayachen@icloud.com', L, todayMins(36, max), D, { took: 13, react: [2, 6, 9], notes: [[6, 'thats_me', 'This is exactly how I work. Saving this for my review.', false, true], [9, 'still_reflecting', null, true, false], [11, 'doesnt_fit', 'Not sure about the part on teams. I work alone.']] }),
         order('Diego Luna', 'diego@lunastudio.co', N, 19, 'retrying'),
         order('Sarah Mitchell', 'sarah.mitchell@gmail.com', L, calm ? 14 : 48, calm ? 'editing' : 'slow'),
         order('James Okafor', 'j.okafor@yahoo.com', N, todayMins(95, max), calm ? D : 'failed'),
