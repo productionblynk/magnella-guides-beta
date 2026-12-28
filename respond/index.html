@@ -126,7 +126,7 @@
   <!-- "Some of it doesn't feel like me" → rewrite or refund (2026-12-18, Brooke) -->
   <div class="card" id="vNotQuite" hidden>
     <h1>I’m so glad you told me</h1>
-    <p class="center">You deserve a guide that feels like you. Let’s fix it. Your choice:</p>
+    <p class="center" id="notQuiteIntro">You deserve a guide that feels like you. Let’s fix it. Your choice:</p>
     <div class="choices" role="group" aria-label="Your choice">
       <button type="button" class="choice" data-choice="refresh" aria-pressed="false">Rewrite my guide</button>
       <button type="button" class="choice" data-choice="refund" aria-pressed="false">Refund me</button>
@@ -160,7 +160,7 @@
   <!-- Refresh window closed -->
   <div class="card" id="vClosed" hidden>
     <h1>I’d love to help</h1>
-    <p class="center">It’s been more than 14 days since your purchase, so this form is closed. Just reply to any of my emails and I’ll help you personally.</p>
+    <p class="center" id="closedMsg">It’s been more than 14 days since your purchase, so this form is closed. Just reply to any of my emails and I’ll help you personally.</p>
     <p class="center sign">Brooke</p>
   </div>
 
@@ -182,7 +182,7 @@
   const token = q.get('t') || '';
   const unsubToken = q.get('u') || '';
   const answer = q.get('a') || '';
-  // Preview mode (2026-12-04): ?preview=love|thanks|still|justok|noted|notquite|onit|onit-refund|closed|unsub
+  // Preview mode (2026-12-04): ?preview=love|thanks|still|justok|noted|notquite|notquite-after|onit|onit-refund|closed|unsub
   // Shows a screen with sample data so Brooke can approve the copy. Nothing is sent or saved.
   const preview = q.get('preview') || '';
   const $ = (id) => document.getElementById(id);
@@ -218,6 +218,7 @@
     document.querySelectorAll('.fname').forEach((el) => { el.textContent = 'Jane'; });
     $('bDate').value = '1988-04-12'; $('bTime').value = '07:45'; $('bPlace').value = 'Asheville, North Carolina, United States';
     const map = { love: 'vLove', thanks: 'vThanks', still: 'vStill', justok: 'vJustOk', noted: 'vNoted', notquite: 'vNotQuite', closed: 'vClosed', unsub: 'vUnsub' };
+    if (preview === 'notquite-after') { refundOnly(); return show('vNotQuite'); }
     if (preview === 'onit' || preview === 'onit-refund') { $('onItMsg').textContent = onItMessage(preview === 'onit-refund' ? 'refund' : 'refresh'); return show('vOnIt'); }
     show(map[preview] || 'vLove');
   }
@@ -239,7 +240,12 @@
     if (answer === 'just_ok') return show(d.note_done ? 'vNoted' : 'vJustOk');
     // not_quite
     if (d.refresh_done) { $('onItMsg').textContent = 'Your request is already with me, and I’ll be in touch.'; return show('vOnIt'); }
-    if (!d.refresh_window_open) return show('vClosed');
+    if (!d.refresh_window_open) {
+      if (d.refund_only) $('closedMsg').textContent = 'It’s been more than 7 days since your refreshed guide arrived, so this form is closed. Just reply to any of my emails and I’ll help you personally.';
+      return show('vClosed');
+    }
+    // 2026-12-28: after a rewrite, the spec allows one thing: a full refund.
+    if (d.refund_only) { refundOnly(); return show('vNotQuite'); }
     const p = d.prefill || {};
     $('bDate').value = p.birth_date || '';
     $('bTime').value = p.birth_time || '';
@@ -247,6 +253,16 @@
     $('bTime').disabled = !!p.birth_time_unknown;
     $('bPlace').value = p.birth_place || '';
     show('vNotQuite');
+  }
+
+  function refundOnly() {
+    $('notQuiteIntro').textContent = 'I’m sorry the rewrite didn’t land either. I’ll refund you in full.';
+    document.querySelector('.choices').hidden = true;
+    choice = 'refund';
+    $('fRefresh').hidden = false;
+    $('rewriteFields').hidden = true;
+    $('refundNote').hidden = false;
+    $('refreshSubmit').textContent = 'Yes, refund me';
   }
 
   $('bUnknown').addEventListener('change', () => { $('bTime').disabled = $('bUnknown').checked; if ($('bUnknown').checked) $('bTime').value = ''; });
