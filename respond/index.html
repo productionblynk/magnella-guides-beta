@@ -320,7 +320,16 @@
     btn.disabled = false;
     if (!r.ok) {
       if (r.data.closed) return show('vClosed');
-      err.textContent = r.data.error || 'Something went wrong. Please try again.'; err.classList.add('show'); return;
+      err.textContent = r.data.error || 'Something went wrong. Please try again.'; err.classList.add('show');
+      // 2026-12-28: the birth place wasn't found; offer the one we'd use, one tap to fill it in.
+      if (r.data.place_suggestion) {
+        const use = document.createElement('button');
+        use.type = 'button'; use.className = 'choice'; use.style.marginTop = '10px';
+        use.textContent = 'Use ' + r.data.place_suggestion;
+        use.addEventListener('click', () => { $('bPlace').value = r.data.place_suggestion; err.classList.remove('show'); $('bPlace').focus(); });
+        err.appendChild(document.createElement('br')); err.appendChild(use);
+      }
+      return;
     }
     $('onItMsg').textContent = onItMessage(choice);
     show('vOnIt');
