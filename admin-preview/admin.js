@@ -16,7 +16,7 @@
   };
   const PRODUCTS = { 'lift-light': 'Lift Light', 'launch-light': 'Launch Light' };
   // Follow-up email kinds (email_sends.kind) -> plain names.
-  const MAIL_LABELS = { sequence_e3: 'Day 5 check-in', sequence_e6: 'Day 14 reflection', sequence_r1: 'Refresh or refund request received', sequence_r3: 'Testimonial thank-you', sequence_r4: 'Refund confirmation', sequence_ex1: 'Practice exercise' };
+  const MAIL_LABELS = { sequence_e3: 'Day 5 check-in', sequence_e6: 'Day 14 reflection', sequence_r1: 'Refresh or refund request received', sequence_r1r: 'Refund request received (after rewrite)', sequence_r2: 'Rewritten guide is ready', sequence_e3r: 'Check-in after rewrite', sequence_r3: 'Testimonial thank-you', sequence_r4: 'Refund confirmation', sequence_ex1: 'Practice exercise' };
   const STEPS = ['Starting', 'Being written', 'Final read-through', 'Delivered'];
   const MILESTONES = [10, 25, 50, 100, 250, 500, 1000, 2500, 5000];
 
@@ -153,7 +153,12 @@
     return items.sort((a, b) => toDate(b.at) - toDate(a.at));
   }
 
-  const needsAttention = (o, s) => !!s.attention || !!(o.checkin && o.checkin.answer === 'not_me' && !o.checkin.resolved);
+  // 2026-12-28: an automatic rewrite in progress needs nothing from Brooke; one
+  // waiting for her (details unchanged) or one that failed does.
+  const refreshState = (o) => (o.refresh_request && o.refresh_request.status) || null;
+  const needsAttention = (o, s) => !!s.attention
+    || ['waiting', 'failed'].includes(refreshState(o))
+    || !!(o.checkin && o.checkin.answer === 'not_me' && !o.checkin.resolved && !['rewriting', 'sending'].includes(refreshState(o)));
 
   function inProgress(now) {
     return state.orders.filter((o) => statusOf(o, now).group === 'progress')
@@ -653,6 +658,29 @@
       <div>${seqBtn(o, 'checkin_handled', 'Mark as handled', true)}</div>`;
   }
 
+  // Automatic rewrite (2026-12-28): where it is, and the button for the cases
+  // that need Brooke (details unchanged, or the rewrite failed).
+  const REWRITE = {
+    waiting: (n) => `Their birth details didn’t change, so nothing has been rewritten yet. Have a look, then rewrite it. ${n} was promised the new guide within 24 hours.`,
+    rewriting: (n) => `Rewriting ${n}’s guide now. They’ll get an email with the new guide as soon as it’s ready, usually within the hour.`,
+    sending: (n) => `The new guide is ready and the email to ${n} is going out.`,
+    failed: (n) => `The rewrite didn’t finish, so ${n} hasn’t been sent anything yet. Try again, or reply to them personally.`,
+    refund_instead: (n) => `${n} asked for a refund instead.`,
+  };
+  function rewriteLine(o, n, now) {
+    const rr = o.refresh_request;
+    if (!rr || !rr.status) return '';
+    if (rr.status === 'done') {
+      const after = o.checkin_after_refresh;
+      const ans = after ? { love: 'loves it', taking_in: 'is still taking it in', just_ok: 'said it’s just ok', not_me: 'said it still doesn’t feel like them (they can only choose a refund now)' }[after.answer] : null;
+      return `<p class="mg-small"><strong>Guide rewritten</strong>${rr.completed_at ? ' ' + fmtWhen(rr.completed_at, now) : ''}.${rr.new_guide_url ? ` <a href="${esc(rr.new_guide_url)}" target="_blank" rel="noopener">Open the new guide</a>.` : ''} The check-in about it goes 3 days later.${ans ? ` After the rewrite, ${esc(n)} ${esc(ans)}.` : ''}</p>`;
+    }
+    const text = (REWRITE[rr.status] || (() => ''))(esc(n));
+    const btn = ['waiting', 'failed'].includes(rr.status)
+      ? `<div>${seqBtn(o, 'rewrite_guide', rr.status === 'failed' ? 'Try the rewrite again' : 'Rewrite guide now', true)}</div>` : '';
+    return `<p class="mg-small">${text}</p>${state.actionError && btn ? `<p class="mg-small" role="alert"><strong>${esc(state.actionError)}</strong></p>` : ''}${btn}`;
+  }
+
   function refreshBlock(o, n, now) {
     const rr = o.refresh_request;
     if (!rr) return '';
@@ -660,10 +688,10 @@
     if (rr.details_changed) bits.push('They changed their birth details');
     if (rr.birth_time_unknown) bits.push('They’re not sure of their birth time');
     return `<div class="mg-quote">
-      <span class="mg-quote__q">${rr.choice === 'refund' ? 'Asked for a refund' : 'Asked for a refresh'} · ${fmtWhen(rr.at, now)}${rr.handled_at ? ' · handled' : ''}</span>
+      <span class="mg-quote__q">${rr.choice === 'refund' ? 'Asked for a refund' : 'Asked for a rewrite'} · ${fmtWhen(rr.at, now)}${rr.handled_at ? ' · handled' : ''}</span>
       ${rr.what_didnt_land ? `<p class="mg-quote__a">“${esc(rr.what_didnt_land)}”</p>` : '<p class="mg-small">They didn’t say what didn’t land.</p>'}
       ${bits.length ? `<p class="mg-small">${esc(bits.join(' · '))}</p>` : ''}
-    </div>`;
+    </div>${rewriteLine(o, n, now)}`;
   }
 
   function testimonialBlock(o, n, now) {
@@ -755,6 +783,7 @@
     if (action === 'pause_emails' && o.sequence) o.sequence.paused_at = t;
     if (action === 'resume_emails' && o.sequence) o.sequence.paused_at = null;
     if (action === 'keep_guide' && o.payment_status === 'refunded') { o.payment_status = 'paid'; o.courtesy_refund = true; }
+    if (action === 'rewrite_guide' && o.refresh_request) o.refresh_request.status = 'rewriting';
   }
 
   // ── Guide viewer (read-only; reactions can't be added from here) ──────
@@ -1619,7 +1648,7 @@
       const o = { took: rand() < 0.25 ? 23 + Math.floor(rand() * 5) : null, react: rand() < 0.5 ? [3, 7, 11] : null };
       if (i === 2 && kind === 'attention') {
         o.checkin = { answer: 'not_me', at: at(sinceMidnight + 60), resolved: false };
-        o.refresh_request = { choice: 'refresh', what_didnt_land: 'The part about leading teams. I mostly work on my own.', details_changed: true, birth_time_unknown: false, at: at(sinceMidnight + 55), handled_at: null };
+        o.refresh_request = { choice: 'refresh', what_didnt_land: 'The part about leading teams. I mostly work on my own.', details_changed: false, birth_time_unknown: false, at: at(sinceMidnight + 55), handled_at: null, status: 'waiting', completed_at: null, new_guide_url: null };
       }
       // Email sequence examples (2026-12-17): a love + testimonial, a reviewed one, taking it in, paused, bounced.
       if (i === 3) { o.checkin = { answer: 'love', at: at(sinceMidnight + 300) }; o.testimonial = { got_right: 'It named the way I quietly hold a team together. I read slide 7 three times.', anything_else: 'I sent it to my sister the same day.', share_permission: 'first_name', at: at(sinceMidnight + 296), reviewed_at: null }; }
